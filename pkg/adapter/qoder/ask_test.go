@@ -131,3 +131,51 @@ esac
 		t.Fatalf("expected transcript fallback output, got %+v", resp4)
 	}
 }
+
+func TestQoderAdapterActivitySignature(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	qoderDir := filepath.Join(tmp, ".qoder")
+	ad := New(Config{BaseDir: qoderDir, DBPath: ":none:"})
+
+	// Before any session exists, workspace signature is empty without error.
+	sig0, err := ad.ActivitySignature("", ws)
+	if err != nil || sig0 != "" {
+		t.Fatalf("expected empty baseline signature, got (%q, %v)", sig0, err)
+	}
+
+	// Creating a fresh session JSONL under the workspace slug changes the signature.
+	slugDir := filepath.Join(qoderDir, "projects", PathToSlug(ws))
+	if err := os.MkdirAll(slugDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sessID := "2a037e6d-9a69-4484-afd6-57a579b8e67b"
+	jsonlPath := filepath.Join(slugDir, sessID+".jsonl")
+	if err := os.WriteFile(jsonlPath, []byte("{\"type\":\"user\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sig1, err := ad.ActivitySignature("", ws)
+	if err != nil || sig1 == "" || sig1 == sig0 {
+		t.Fatalf("expected workspace signature to reflect new session, got (%q, %v)", sig1, err)
+	}
+
+	// Explicit sessionID monitors both the JSONL and sibling sidecar directory.
+	sessSig1, err := ad.ActivitySignature("2a037e6d", ws)
+	if err != nil || sessSig1 == "" {
+		t.Fatalf("expected non-empty session signature, got (%q, %v)", sessSig1, err)
+	}
+	sidecar := filepath.Join(slugDir, sessID, "compression-v2")
+	if err := os.MkdirAll(sidecar, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sidecar, "chunk.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sessSig2, err := ad.ActivitySignature("2a037e6d", ws)
+	if err != nil || sessSig2 == sessSig1 {
+		t.Fatalf("expected sidecar write to update session signature, got (%q vs %q, %v)", sessSig2, sessSig1, err)
+	}
+}

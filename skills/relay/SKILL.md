@@ -21,13 +21,13 @@ export PATH=$PATH:$HOME/.local/bin
 
 | Operation | Command |
 | :--- | :--- |
-| **Ask / Peer Review (Default)** | `relay ask <qoder\|claude\|codex\|pi>[:id] -w <worktree> [-t review\|followup] -m "<prompt>" [--new] [--json]` |
+| **Ask / Peer Review (Default)** | `relay ask <qoder\|claude\|codex\|pi>[:id] -w <worktree> [-t review\|followup] -m "<prompt>" [--timeout 15m] [--idle-timeout 5m] [--new] [--json]` |
 | **Peek Live Progress** | `relay peek <worktree\|agent:id\|link> [--diff] [-f <file>] [--json]` |
 | **Steer (Hook Agents)** | `relay steer <worktree\|agent:id> -m "<correction>" [--blocking]` |
 | **Steer Queue & Hook** | `relay steer list [--all]` / `relay steer hook-install --agent all\|claude\|qoder\|pi [--status\|--uninstall]` / `relay steer drain --format hook-json --read-hook-stdin` |
 | **List Sessions** | `relay session list [--agent qoder\|claude\|codex\|pi\|agy\|zed] [-w <workspace>] [-g]` |
 | **View Audit Log** | `relay log [ask\|<link-name>] [-n <limit>]` |
-| **Bidirectional Link (Optional)** | `relay link create <name> <src> <tgt>` / `relay send <name> --to <agent>` / `relay pull <name> --from <agent>` |
+| **Bidirectional Link (Optional)** | `relay link create <name> <src> <tgt>` / `relay send <name> --to <agent> [--timeout 15m] [--idle-timeout 5m]` / `relay pull <name> --from <agent>` |
 
 ---
 
@@ -133,10 +133,22 @@ relay pull review-<repo> --from qoder                # Synchronous stdout pull (
   Ensure `PATH` includes `~/.local/bin` and `/opt/homebrew/bin` (or set `QODER_CLI_PATH` / `CLAUDE_CLI_PATH` / `CODEX_CLI_PATH` / `PI_CLI_PATH`).
 - **Exit code 1 (`Not logged in · Please run /login`)**:
   Run `qodercli login` (or `claude login` / `codex login`) once to authorize the headless worker.
-- **`signal: killed` / Execution Timed Out**:
-  Default timeout is `600s`. For very deep multi-tool inspections, override per-call via `--timeout 15m` or env:
+- **`signal: killed` / Execution Timed Out (Wall-Clock + Idle Activity Watchdog)**:
+  Both `relay ask` and `relay send` enforce two complementary limits:
+  - **Wall-clock cap** (`--timeout` / `RELAY_DELIVERY_TIMEOUT`, default `600s` / `10m`): hard upper bound on total turn duration.
+  - **Idle activity watchdog** (`--idle-timeout` / `RELAY_IDLE_TIMEOUT`, default `5m`, `0` disables): polls the target session's transcript `.jsonl` and sidecar/subagent writes; active reviews keep running up to `--timeout`, while genuinely stalled agents terminate after `--idle-timeout`.
+
+  Choose `--timeout` based on PR/diff complexity (and ensure the caller's outer shell timeout is >= `--timeout`):
+  | Diff / Review Scope | Recommended Flags |
+  | :--- | :--- |
+  | Small / focused fix (1–3 files, fast unit tests) | Default (`--timeout 10m`, `--idle-timeout 5m`) |
+  | Standard PR (multi-file feature/fix, diff-scoped checks) | `--timeout 15m` |
+  | Large / cross-module PR or full test / E2E verification | `--timeout 30m` (add `--idle-timeout 10m` if a single test command runs >5m) |
+
   ```bash
-  RELAY_DELIVERY_TIMEOUT=900s relay ask qoder -w <worktree> -t review -m "<prompt>"
+  # Large PR review via relay ask or relay send
+  relay ask qoder -w <worktree> --timeout 30m -t review -m "<prompt>"
+  relay send <link> --to qoder --timeout 30m -t review -m "<prompt>"
   ```
 - **Permission Prompt Blocking**:
   Relay automatically passes non-interactive bypass flags (`--dangerously-skip-permissions` for Qoder/Claude, `--dangerously-bypass-approvals-and-sandbox` for Codex) so automated review tools (`git`, `go test`, `grep`) run without stalling.

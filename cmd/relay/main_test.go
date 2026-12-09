@@ -61,6 +61,29 @@ func TestSendFlags(t *testing.T) {
 	if sendCmd.Flags().ShorthandLookup("m") == nil {
 		t.Fatalf("expected -m shorthand flag to be registered on send command")
 	}
+	if sendCmd.Flags().Lookup("timeout") == nil {
+		t.Fatalf("expected --timeout flag to be registered on send command")
+	}
+	if sendCmd.Flags().Lookup("idle-timeout") == nil {
+		t.Fatalf("expected --idle-timeout flag to be registered on send command")
+	}
+
+	// Reject negative --timeout and --idle-timeout before touching links.
+	cmdBadTimeout := newSendCmd()
+	cmdBadTimeout.SilenceErrors = true
+	cmdBadTimeout.SilenceUsage = true
+	cmdBadTimeout.SetArgs([]string{"demo-link", "--to", "qoder", "--timeout", "-5s"})
+	if err := cmdBadTimeout.Execute(); err == nil || !strings.Contains(err.Error(), "--timeout") {
+		t.Fatalf("expected negative --timeout validation error, got %v", err)
+	}
+
+	cmdBadIdle := newSendCmd()
+	cmdBadIdle.SilenceErrors = true
+	cmdBadIdle.SilenceUsage = true
+	cmdBadIdle.SetArgs([]string{"demo-link", "--to", "qoder", "--idle-timeout", "-1s"})
+	if err := cmdBadIdle.Execute(); err == nil || !strings.Contains(err.Error(), "--idle-timeout") {
+		t.Fatalf("expected negative --idle-timeout validation error, got %v", err)
+	}
 }
 
 func TestLinkCreateFlagsAndEndpoints(t *testing.T) {

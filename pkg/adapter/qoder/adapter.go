@@ -679,3 +679,17 @@ func (a *Adapter) ListSessions(workspace string, limit int) ([]adapter.Session, 
 
 	return sessions, nil
 }
+
+// ActivitySignature implements adapter.ActivityMonitor by fingerprinting the target
+// Qoder session transcript and sibling session directory (or workspace session files
+// when starting a fresh session).
+func (a *Adapter) ActivitySignature(sessionID, workspace string) (string, error) {
+	if strings.TrimSpace(sessionID) != "" {
+		if jsonlPath, _, err := a.locateSessionFile(sessionID); err == nil {
+			sidecarDir := strings.TrimSuffix(jsonlPath, ".jsonl")
+			return adapter.FileActivitySignature([]string{jsonlPath, sidecarDir}), nil
+		}
+	}
+	paths := adapter.ProjectDirActivityPaths(a.projectsDir(), workspace, PathToSlug)
+	return adapter.FileActivitySignature(paths), nil
+}

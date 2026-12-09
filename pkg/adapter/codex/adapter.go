@@ -515,3 +515,42 @@ func (a *Adapter) ListSessions(workspace string, limit int) ([]adapter.Session, 
 	}
 	return sessions, nil
 }
+
+// ActivitySignature implements adapter.ActivityMonitor by fingerprinting the target
+// Codex rollout JSONL file (or matching workspace rollout files for a fresh session).
+func (a *Adapter) ActivitySignature(sessionID, workspace string) (string, error) {
+	if strings.TrimSpace(sessionID) != "" {
+		if entry, err := a.findSessionEntry(sessionID); err == nil {
+			return adapter.FileActivitySignature([]string{entry.path}), nil
+		}
+	}
+	entries, err := a.walkSessionFiles()
+	if err != nil {
+		return "", err
+	}
+	var targetSet map[string]struct{}
+	if strings.TrimSpace(workspace) != "" {
+		variants := adapter.WorkspacePathVariants(workspace)
+		targetSet = make(map[string]struct{}, len(variants))
+		for _, v := range variants {
+			targetSet[filepath.Clean(v)] = struct{}{}
+		}
+	}
+	var paths []string
+	for _, e := range entries {
+		if len(targetSet) > 0 {
+			matched := false
+			for _, v := range adapter.WorkspacePathVariants(e.cwd) {
+				if _, ok := targetSet[filepath.Clean(v)]; ok {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		paths = append(paths, e.path)
+	}
+	return adapter.FileActivitySignature(paths), nil
+}

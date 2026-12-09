@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -119,5 +120,42 @@ printf '{"type":"thread.started","thread_id":"01a22289-21a7-76c1-8b3c-52c8168937
 	argv2, _ := os.ReadFile(argsFile)
 	if !strings.Contains(string(argv2), "exec\nresume\n"+existingID) {
 		t.Fatalf("expected exec resume %s in argv:\n%s", existingID, string(argv2))
+	}
+}
+
+func TestCodexAdapterActivitySignature(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexDir := filepath.Join(tmp, ".codex")
+	ad := New(Config{CodexDir: codexDir})
+
+	var _ adapter.ActivityMonitor = ad
+	sig0, err := ad.ActivitySignature("", ws)
+	if err != nil || sig0 != "" {
+		t.Fatalf("expected empty baseline, got (%q, %v)", sig0, err)
+	}
+
+	dayDir := filepath.Join(codexDir, "sessions", "2026", "12", "02")
+	if err := os.MkdirAll(dayDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rollout := filepath.Join(dayDir, "rollout-1.jsonl")
+	line1 := "{\"type\":\"session_meta\",\"payload\":{\"id\":\"01a00036-1111-2222-3333-444444444444\",\"cwd\":" + strconv.Quote(ws) + "}}\n"
+	if err := os.WriteFile(rollout, []byte(line1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sig1, err := ad.ActivitySignature("", ws)
+	if err != nil || sig1 == "" {
+		t.Fatalf("expected workspace signature after rollout creation, got (%q, %v)", sig1, err)
+	}
+	if err := os.WriteFile(rollout, []byte(line1+"{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"working\"}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sig2, err := ad.ActivitySignature("01a00036", ws)
+	if err != nil || sig2 == "" || sig2 == sig1 {
+		t.Fatalf("expected session signature change after append, got (%q vs %q, %v)", sig2, sig1, err)
 	}
 }

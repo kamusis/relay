@@ -416,9 +416,9 @@ relay send <link_name> --to <target> [prompt]
   - When the link connects two different agent types (e.g. `agy` and `qoder`), `--to agy` or `--to qoder` uniquely specifies the target. The sender is automatically the other side.
   - When the link connects two sessions of the same agent (e.g. two `agy` sessions), `--to <session_id>` (or short prefix) resolves the target.
 - `[prompt]` is an optional user directive prepended to the relayed body.
-- **Timeout Configuration**:
-  - Controlled by the `RELAY_DELIVERY_TIMEOUT` environment variable (defaults to `300s`).
-  - Supports standard Go duration strings, e.g. `RELAY_DELIVERY_TIMEOUT=600s` or `10m` for long multi-tool tasks.
+- **Timeout & Idle Activity Watchdog Configuration**:
+  - **Wall-clock cap**: Controlled by `--timeout` (overrides `RELAY_DELIVERY_TIMEOUT`, defaults to `600s` / `10m`). Supports standard Go duration strings such as `15m` or `30m` for large reviews.
+  - **Idle activity cutoff**: Controlled by `--idle-timeout` (overrides `RELAY_IDLE_TIMEOUT`, defaults to `5m`; set `0` or `off` to disable). Monitors the target session's transcript `.jsonl` and sidecar/subagent writes on disk so active turns continue up to `--timeout` while genuinely stalled sessions terminate early.
 
 *Examples:*
 ```bash

@@ -206,3 +206,99 @@ func TestResolveAskTimeoutAndStdinMessage(t *testing.T) {
 		t.Fatalf("expected bare --from agy recorded as antigravity with empty session, got %+v, err=%v", recs, err)
 	}
 }
+
+type stubMonitoredAskAdapter struct {
+	stubAskAdapter
+	mon   *stubActivityMonitor
+	askFn func(ctx context.Context, req adapter.AskRequest) (*adapter.AskResponse, error)
+}
+
+func (s *stubMonitoredAskAdapter) ActivitySignature(sessionID, workspace string) (string, error) {
+	return s.mon.ActivitySignature(sessionID, workspace)
+}
+
+func (s *stubMonitoredAskAdapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.AskResponse, error) {
+	s.lastReq = req
+	return s.askFn(ctx, req)
+}
+
+func TestExecuteAskIdleAndActiveWatchdog(t *testing.T) {
+	tmp := t.TempDir()
+	histStore := history.NewStore(filepath.Join(tmp, "history.jsonl"))
+	promptMgr := prompt.NewManager("")
+
+	// 1. Stalled Ask hits idle timeout well before wall-clock and logs inactivity error.
+	stalledMon := newStubActivityMonitor("init")
+	stalledAdapter := &stubMonitoredAskAdapter{
+		stubAskAdapter: stubAskAdapter{agentType: adapter.AgentQoder},
+		mon:            stalledMon,
+		askFn: func(ctx context.Context, _ adapter.AskRequest) (*adapter.AskResponse, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	reg := registry.New()
+	reg.Register(stalledAdapter)
+
+	var out, errOut bytes.Buffer
+	err := executeAsk(context.Background(), nil, &out, &errOut, reg, histStore, promptMgr, askOptions{
+		Target:               "qoder",
+		Workspace:            tmp,
+		Message:              "hang forever",
+		Timeout:              2 * time.Second,
+		IdleTimeout:          70 * time.Millisecond,
+		ActivityPollInterval: 15 * time.Millisecond,
+	})
+	if err == nil || !strings.Contains(err.Error(), "of inactivity") {
+		t.Fatalf("expected inactivity timeout error, got %v", err)
+	}
+	recs, _ := histStore.List("ask", 5)
+	if len(recs) != 1 || recs[0].Status != adapter.TransmissionFailed || !strings.Contains(recs[0].Error, "of inactivity") {
+		t.Fatalf("expected failed inactivity audit record, got %+v", recs)
+	}
+
+	// 2. Active Ask that keeps updating signature survives beyond idle timeout and succeeds.
+	activeMon := newStubActivityMonitor("init")
+	activeAdapter := &stubMonitoredAskAdapter{
+		stubAskAdapter: stubAskAdapter{agentType: adapter.AgentClaude},
+		mon:            activeMon,
+		askFn: func(ctx context.Context, _ adapter.AskRequest) (*adapter.AskResponse, error) {
+			for i := 1; i <= 6; i++ {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(25 * time.Millisecond):
+					activeMon.Set(strings.Repeat("p", i))
+				}
+			}
+			return &adapter.AskResponse{SessionID: "sess-active", Output: "Verdict: APPROVED"}, nil
+		},
+	}
+	reg.Register(activeAdapter)
+
+	out.Reset()
+	err = executeAsk(context.Background(), nil, &out, &errOut, reg, histStore, promptMgr, askOptions{
+		Target:               "claude",
+		Workspace:            tmp,
+		Message:              "deep review",
+		Timeout:              2 * time.Second,
+		IdleTimeout:          70 * time.Millisecond,
+		ActivityPollInterval: 15 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("expected active ask to succeed past idle timeout, got %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "Verdict: APPROVED" {
+		t.Fatalf("unexpected stdout: %q", out.String())
+	}
+}
+
+func TestAskFlagsIncludeTimeoutAndIdleTimeout(t *testing.T) {
+	askCmd := newAskCmd()
+	if askCmd.Flags().Lookup("timeout") == nil {
+		t.Fatal("expected --timeout flag on ask command")
+	}
+	if askCmd.Flags().Lookup("idle-timeout") == nil {
+		t.Fatal("expected --idle-timeout flag on ask command")
+	}
+}

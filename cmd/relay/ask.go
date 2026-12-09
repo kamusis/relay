@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,17 +19,19 @@ import (
 	"github.com/kamusis/relay/pkg/registry"
 )
 
-const defaultAskTimeout = 600 * time.Second
+const defaultAskTimeout = defaultDeliveryTimeout
 
 type askOptions struct {
-	Target    string
-	Workspace string
-	Template  string
-	Message   string
-	ForceNew  bool
-	From      string
-	Timeout   time.Duration
-	AsJSON    bool
+	Target               string
+	Workspace            string
+	Template             string
+	Message              string
+	ForceNew             bool
+	From                 string
+	Timeout              time.Duration
+	IdleTimeout          time.Duration
+	ActivityPollInterval time.Duration
+	AsJSON               bool
 }
 
 type askJSONOutput struct {
@@ -66,17 +67,8 @@ func parseAskTarget(raw string) (adapter.AgentType, string, error) {
 }
 
 func resolveAskTimeout(flagVal time.Duration, getenv func(string) string) time.Duration {
-	if flagVal > 0 {
-		return flagVal
-	}
-	if getenv != nil {
-		if custom := strings.TrimSpace(getenv("RELAY_DELIVERY_TIMEOUT")); custom != "" {
-			if d, err := time.ParseDuration(custom); err == nil && d > 0 {
-				return d
-			}
-		}
-	}
-	return defaultAskTimeout
+	d, _ := resolveDeliveryTimeout(flagVal, false, getenv)
+	return d
 }
 
 func executeAsk(
@@ -157,12 +149,12 @@ func executeAsk(
 		return fmt.Errorf("a prompt message (-m / positional text) or template (-t) is required")
 	}
 
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = defaultAskTimeout
+	var monitor adapter.ActivityMonitor
+	if m, ok := ad.(adapter.ActivityMonitor); ok {
+		monitor = m
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	watchdog := startExecutionWatchdog(ctx, opts.Timeout, opts.IdleTimeout, opts.ActivityPollInterval, monitor, sessionID, ws)
+	defer watchdog.Stop()
 
 	fromAgent := adapter.AgentCLI
 	fromSession := strings.TrimSpace(opts.From)
@@ -189,15 +181,15 @@ func executeAsk(
 		Timestamp:   time.Now().Unix(),
 	}
 
-	resp, askErr := asker.Ask(runCtx, adapter.AskRequest{
+	resp, askErr := asker.Ask(watchdog.Context(), adapter.AskRequest{
 		SessionID: sessionID,
 		Workspace: ws,
 		Prompt:    finalPrompt,
 	})
 	if askErr != nil {
 		tx.Status = adapter.TransmissionFailed
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			askErr = fmt.Errorf("execution timed out after %v", timeout)
+		if timeoutErr := watchdog.TimeoutError(); timeoutErr != nil {
+			askErr = timeoutErr
 		}
 		tx.Error = askErr.Error()
 		if histStore != nil {
@@ -246,13 +238,14 @@ func executeAsk(
 
 func newAskCmd() *cobra.Command {
 	var (
-		wsFlag       string
-		templateFlag string
-		msgFlag      string
-		forceNew     bool
-		fromFlag     string
-		timeoutFlag  time.Duration
-		asJSON       bool
+		wsFlag          string
+		templateFlag    string
+		msgFlag         string
+		forceNew        bool
+		fromFlag        string
+		timeoutFlag     time.Duration
+		idleTimeoutFlag time.Duration
+		asJSON          bool
 	)
 
 	askCmd := &cobra.Command{
@@ -283,6 +276,15 @@ fresh session, or pass '<agent>:<session_id>' to resume an exact session across 
 				msg = strings.Join(args[1:], " ")
 			}
 
+			timeout, err := resolveDeliveryTimeout(timeoutFlag, cmd.Flags().Changed("timeout"), os.Getenv)
+			if err != nil {
+				return err
+			}
+			idleTimeout, err := resolveIdleTimeout(idleTimeoutFlag, cmd.Flags().Changed("idle-timeout"), os.Getenv)
+			if err != nil {
+				return err
+			}
+
 			histStore, err := history.NewDefaultStore()
 			if err != nil {
 				return err
@@ -297,14 +299,15 @@ fresh session, or pass '<agent>:<session_id>' to resume an exact session across 
 				histStore,
 				prompt.NewDefaultManager(),
 				askOptions{
-					Target:    args[0],
-					Workspace: wsFlag,
-					Template:  templateFlag,
-					Message:   msg,
-					ForceNew:  forceNew,
-					From:      fromFlag,
-					Timeout:   resolveAskTimeout(timeoutFlag, os.Getenv),
-					AsJSON:    asJSON,
+					Target:      args[0],
+					Workspace:   wsFlag,
+					Template:    templateFlag,
+					Message:     msg,
+					ForceNew:    forceNew,
+					From:        fromFlag,
+					Timeout:     timeout,
+					IdleTimeout: idleTimeout,
+					AsJSON:      asJSON,
 				},
 			)
 		},
@@ -315,7 +318,8 @@ fresh session, or pass '<agent>:<session_id>' to resume an exact session across 
 	askCmd.Flags().StringVarP(&msgFlag, "message", "m", "", "Prompt message (use '-' to read from stdin)")
 	askCmd.Flags().BoolVar(&forceNew, "new", false, "Force a fresh target session instead of reusing the latest workspace session")
 	askCmd.Flags().StringVar(&fromFlag, "from", "", "Optional caller label recorded in audit history (e.g. claude:652e7f08 or agy)")
-	askCmd.Flags().DurationVar(&timeoutFlag, "timeout", 0, "Execution timeout override (defaults to RELAY_DELIVERY_TIMEOUT or 600s)")
+	askCmd.Flags().DurationVar(&timeoutFlag, "timeout", 0, "Maximum wall-clock execution timeout (defaults to RELAY_DELIVERY_TIMEOUT or 600s)")
+	askCmd.Flags().DurationVar(&idleTimeoutFlag, "idle-timeout", 0, "Inactivity timeout when session produces no progress (defaults to RELAY_IDLE_TIMEOUT or 5m; 0 disables)")
 	askCmd.Flags().BoolVar(&asJSON, "json", false, "Output structured JSON (agent, session_id, workspace, transmission_id, output)")
 
 	return askCmd

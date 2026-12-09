@@ -555,11 +555,13 @@ func preflightAndHealLink(
 
 func newSendCmd() *cobra.Command {
 	var (
-		toTarget     string
-		msgFlag      string
-		templateFlag string
-		appendFlag   bool
-		forceFlag    bool
+		toTarget        string
+		msgFlag         string
+		templateFlag    string
+		appendFlag      bool
+		forceFlag       bool
+		timeoutFlag     time.Duration
+		idleTimeoutFlag time.Duration
 	)
 
 	sendCmd := &cobra.Command{
@@ -581,6 +583,15 @@ func newSendCmd() *cobra.Command {
 			linkName := args[0]
 			if strings.TrimSpace(toTarget) == "" {
 				return fmt.Errorf("flag --to is required for link '%s'", linkName)
+			}
+
+			timeout, err := resolveDeliveryTimeout(timeoutFlag, cmd.Flags().Changed("timeout"), os.Getenv)
+			if err != nil {
+				return err
+			}
+			idleTimeout, err := resolveIdleTimeout(idleTimeoutFlag, cmd.Flags().Changed("idle-timeout"), os.Getenv)
+			if err != nil {
+				return err
 			}
 
 			// Determine message: flag -m takes precedence, fallback to positional args
@@ -693,22 +704,28 @@ func newSendCmd() *cobra.Command {
 			}
 
 			// 6. Inject payload into target session
-			timeout := 600 * time.Second
-			if custom := os.Getenv("RELAY_DELIVERY_TIMEOUT"); custom != "" {
-				if d, err := time.ParseDuration(custom); err == nil && d > 0 {
-					timeout = d
-				}
+			parentCtx := cmd.Context()
+			if parentCtx == nil {
+				parentCtx = context.Background()
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
+			var monitor adapter.ActivityMonitor
+			if m, ok := tgtAdapter.(adapter.ActivityMonitor); ok {
+				monitor = m
+			}
+			watchdog := startExecutionWatchdog(parentCtx, timeout, idleTimeout, 0, monitor, freshTgt.ID, freshTgt.Workspace)
+			defer watchdog.Stop()
 
-			fmt.Printf("Waiting for %s to execute turn (this may take up to a minute for multi-tool tasks)...\n", tgtSess.Agent)
+			if idleTimeout > 0 && monitor != nil {
+				fmt.Printf("Waiting for %s to execute turn (timeout: %v, idle-timeout: %v)...\n", tgtSess.Agent, timeout, idleTimeout)
+			} else {
+				fmt.Printf("Waiting for %s to execute turn (timeout: %v)...\n", tgtSess.Agent, timeout)
+			}
 
-			deliverErr := tgtAdapter.Deliver(ctx, tx)
+			deliverErr := tgtAdapter.Deliver(watchdog.Context(), tx)
 			if deliverErr != nil {
 				tx.Status = adapter.TransmissionFailed
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					deliverErr = fmt.Errorf("execution timed out after %v", timeout)
+				if timeoutErr := watchdog.TimeoutError(); timeoutErr != nil {
+					deliverErr = timeoutErr
 				}
 				tx.Error = deliverErr.Error()
 			} else {
@@ -748,6 +765,8 @@ func newSendCmd() *cobra.Command {
 	sendCmd.Flags().StringVarP(&templateFlag, "template", "t", "", "Optional prompt template name or path (e.g. 'review', 'followup')")
 	sendCmd.Flags().BoolVar(&appendFlag, "append", false, "Append message to the latest output extracted from source session")
 	sendCmd.Flags().BoolVarP(&forceFlag, "force", "f", false, "Bypass busy state checks on source session when extracting output")
+	sendCmd.Flags().DurationVar(&timeoutFlag, "timeout", 0, "Maximum wall-clock execution timeout (defaults to RELAY_DELIVERY_TIMEOUT or 600s)")
+	sendCmd.Flags().DurationVar(&idleTimeoutFlag, "idle-timeout", 0, "Inactivity timeout when session produces no progress (defaults to RELAY_IDLE_TIMEOUT or 5m; 0 disables)")
 	_ = sendCmd.MarkFlagRequired("to")
 	return sendCmd
 }

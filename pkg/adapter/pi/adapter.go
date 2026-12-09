@@ -684,3 +684,30 @@ func (a *Adapter) ListSessions(workspace string, limit int) ([]adapter.Session, 
 
 	return sessions, nil
 }
+
+// ActivitySignature implements adapter.ActivityMonitor by fingerprinting the target
+// Pi session JSONL file (or matching workspace session files for a fresh session).
+func (a *Adapter) ActivitySignature(sessionID, workspace string) (string, error) {
+	if strings.TrimSpace(sessionID) != "" {
+		if entry, err := a.locateSessionFile(sessionID); err == nil {
+			return adapter.FileActivitySignature([]string{entry.path}), nil
+		}
+	}
+	entries, err := a.walkSessionFiles()
+	if err != nil {
+		return "", err
+	}
+	var wsMatcher adapter.WorkspaceMatcher
+	filterByWS := strings.TrimSpace(workspace) != ""
+	if filterByWS {
+		wsMatcher = adapter.NewWorkspaceMatcher(workspace)
+	}
+	var paths []string
+	for _, entry := range entries {
+		if filterByWS && !wsMatcher.Matches(entry.cwd) {
+			continue
+		}
+		paths = append(paths, entry.path)
+	}
+	return adapter.FileActivitySignature(paths), nil
+}

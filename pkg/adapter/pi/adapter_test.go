@@ -316,3 +316,33 @@ func TestPiAdapter_ListSessions_SymlinkWorkspace(t *testing.T) {
 		t.Fatalf("expected 1 pi session via symlink %q -> %q, got %+v", symWS, canonicalWS, sessions)
 	}
 }
+
+func TestPiAdapterActivitySignature(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agentDir := filepath.Join(tmp, "pi-agent")
+	ad := New(Config{AgentDir: agentDir})
+
+	var _ adapter.ActivityMonitor = ad
+	sig0, err := ad.ActivitySignature("", ws)
+	if err != nil || sig0 != "" {
+		t.Fatalf("expected empty baseline, got (%q, %v)", sig0, err)
+	}
+
+	sessDir := filepath.Join(agentDir, "sessions", "--repo--")
+	header := "{\"type\":\"session\",\"version\":3,\"id\":\"pi-act-1111\",\"cwd\":\"" + ws + "\"}\n"
+	writeSessionFile(t, sessDir, "s.jsonl", header, time.Now())
+
+	sig1, err := ad.ActivitySignature("pi-act-1111", ws)
+	if err != nil || sig1 == "" {
+		t.Fatalf("expected non-empty pi session signature, got (%q, %v)", sig1, err)
+	}
+	writeSessionFile(t, sessDir, "s.jsonl", header+"{\"type\":\"message\",\"id\":\"m1\"}\n", time.Now().Add(time.Second))
+	sig2, err := ad.ActivitySignature("pi-act-1111", ws)
+	if err != nil || sig2 == sig1 {
+		t.Fatalf("expected pi session signature change after append, got (%q vs %q, %v)", sig2, sig1, err)
+	}
+}

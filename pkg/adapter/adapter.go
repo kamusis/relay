@@ -218,6 +218,18 @@ type Asker interface {
 	Ask(ctx context.Context, req AskRequest) (*AskResponse, error)
 }
 
+// ActivityMonitor is optionally implemented by adapters that can report live session
+// progress on disk (such as transcript JSONL growth or subagent writes) while a
+// headless turn is executing.
+type ActivityMonitor interface {
+	// ActivitySignature returns a deterministic fingerprint representing the current
+	// on-disk state of the target session's transcript and sidecar files.
+	// When sessionID is non-empty, monitors that specific session; when empty (new
+	// session), monitors session files belonging to workspace.
+	// Returning an empty signature with a nil error is valid when no files exist yet.
+	ActivitySignature(sessionID, workspace string) (string, error)
+}
+
 // ParseCLIResultJSON extracts session_id, result text, and is_error from the JSON result envelope
 // emitted by Claude Code (`--output-format json`) and Qoder CLI (`-f json`).
 func ParseCLIResultJSON(raw []byte) (sessionID, result string, isError bool, ok bool) {

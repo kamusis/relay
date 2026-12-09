@@ -518,7 +518,8 @@ Templates use standard Go `text/template` syntax and have access to the followin
 | Variable | Description | Default |
 | :--- | :--- | :--- |
 | `RELAY_HOME` | Override Relay state directory (`links.json`, `history.jsonl`, `steer.jsonl`, `templates/`) | `~/.config/relay` |
-| `RELAY_DELIVERY_TIMEOUT` | Maximum execution timeout for target agent turns (e.g. `600s`, `15m`) | `600s` |
+| `RELAY_DELIVERY_TIMEOUT` | Maximum wall-clock execution timeout for target agent turns (overridden by `--timeout`, e.g. `15m`, `30m`) | `600s` |
+| `RELAY_IDLE_TIMEOUT` | Inactivity timeout when target session produces no on-disk progress (overridden by `--idle-timeout`; `0`/`off` disables) | `5m` |
 | `RELAY_STEER_TARGET` | Explicit steer target key matched during `relay steer drain` (e.g. `qoder:<id>` or `ws:<dir>`) | Auto-detected |
 | `QODER_CLI_PATH` | Explicit path to `qodercli` binary | Auto-detected |
 | `QODER_DB_PATH` | Explicit path to Qoder desktop `main.sqlite` database | Auto-detected |

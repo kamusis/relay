@@ -119,3 +119,44 @@ func TestClaudeAdapterAskNewAndResume(t *testing.T) {
 		t.Fatalf("expected --resume %s in argv:\n%s", existingID, string(argv2))
 	}
 }
+
+func TestClaudeAdapterActivitySignature(t *testing.T) {
+	tmp := t.TempDir()
+	ws := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claudeDir := filepath.Join(tmp, ".claude")
+	ad := New(Config{ClaudeDir: claudeDir})
+
+	var _ adapter.ActivityMonitor = ad
+	sig0, err := ad.ActivitySignature("", ws)
+	if err != nil || sig0 != "" {
+		t.Fatalf("expected empty baseline, got (%q, %v)", sig0, err)
+	}
+
+	slugDir := filepath.Join(claudeDir, "projects", PathToSlug(ws))
+	if err := os.MkdirAll(slugDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sessID := "652e7f08-1111-2222-3333-444444444444"
+	jsonl := filepath.Join(slugDir, sessID+".jsonl")
+	if err := os.WriteFile(jsonl, []byte("{\"type\":\"user\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sig1, err := ad.ActivitySignature("652e7f08", ws)
+	if err != nil || sig1 == "" {
+		t.Fatalf("expected non-empty session signature, got (%q, %v)", sig1, err)
+	}
+	subDir := filepath.Join(slugDir, sessID, "subagents")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subDir, "sub.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sig2, err := ad.ActivitySignature("652e7f08", ws)
+	if err != nil || sig2 == sig1 {
+		t.Fatalf("expected subagent write to change signature, got (%q vs %q, %v)", sig2, sig1, err)
+	}
+}
