@@ -34,5 +34,5 @@ func TestDiscoverLS(t *testing.T) {
 	if token == "" {
 		t.Errorf("expected non-empty discovered csrf token")
 	}
-	t.Logf("Successfully discovered Antigravity Language Server: addr=%s token=%s", addr, token)
+	t.Logf("Successfully discovered Antigravity Language Server: addr=%s token_len=%d", addr, len(token))
 }

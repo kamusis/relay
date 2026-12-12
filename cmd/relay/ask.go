@@ -46,7 +46,7 @@ type askJSONOutput struct {
 func parseAskTarget(raw string) (adapter.AgentType, string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", "", fmt.Errorf("target agent ('qoder', 'claude', 'codex', 'pi', or '<agent>:<session_id>') is required")
+		return "", "", fmt.Errorf("target agent ('qoder', 'claude', 'codex', 'pi', 'agy', or '<agent>:<session_id>') is required")
 	}
 
 	agentPart := trimmed
@@ -94,7 +94,7 @@ func executeAsk(
 	}
 	asker, ok := ad.(adapter.Asker)
 	if !ok {
-		return fmt.Errorf("agent '%s' does not support direct linkless 'relay ask' (supported headless targets: qoder, claude, codex, pi)", agType)
+		return fmt.Errorf("agent '%s' does not support direct linkless 'relay ask' (supported headless targets: qoder, claude, codex, pi, agy)", agType)
 	}
 
 	ws := strings.TrimSpace(opts.Workspace)
@@ -251,7 +251,7 @@ func newAskCmd() *cobra.Command {
 	askCmd := &cobra.Command{
 		Use:   "ask <agent[:session_id]> [-w <workspace>] [-t <template>] [-m <message>]",
 		Short: "Send a direct, linkless prompt to a headless agent and print its reply to stdout",
-		Long: `Sends a prompt directly to a headless-capable target agent (qoder, claude, codex, pi)
+		Long: `Sends a prompt directly to a headless-capable target agent (qoder, claude, codex, pi, agy)
 without requiring a pre-existing bidirectional link or source session adapter.
 
 When given a bare agent name (e.g. 'qoder'), Relay automatically reuses the latest session
