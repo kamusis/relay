@@ -544,6 +544,9 @@ func (a *Adapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.Ask
 	}
 
 	args := []string{"-w", ws}
+	if model := strings.TrimSpace(req.Model); model != "" {
+		args = append(args, "--model", model)
+	}
 	if sessionID != "" {
 		args = append(args, "-r", sessionID)
 	}

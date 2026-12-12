@@ -301,6 +301,34 @@ func TestAskFlagsIncludeTimeoutAndIdleTimeout(t *testing.T) {
 	if askCmd.Flags().Lookup("idle-timeout") == nil {
 		t.Fatal("expected --idle-timeout flag on ask command")
 	}
+	if askCmd.Flags().Lookup("model") == nil {
+		t.Fatal("expected --model flag on ask command")
+	}
+}
+
+func TestExecuteAskPassesModelToAdapter(t *testing.T) {
+	tmp := t.TempDir()
+	histStore := history.NewStore(filepath.Join(tmp, "history.jsonl"))
+	stub := &stubAskAdapter{
+		agentType: adapter.AgentPi,
+		resp:      &adapter.AskResponse{SessionID: "pi-model-1", Output: "ok"},
+	}
+	reg := registry.New()
+	reg.Register(stub)
+
+	var out bytes.Buffer
+	if err := executeAsk(context.Background(), nil, &out, nil, reg, histStore, prompt.NewManager(""), askOptions{
+		Target:    "pi",
+		Workspace: tmp,
+		Model:     "  minimax-cn/MiniMax-M4  ",
+		Message:   "review",
+		ForceNew:  true,
+	}); err != nil {
+		t.Fatalf("executeAsk(model) error = %v", err)
+	}
+	if stub.lastReq.Model != "minimax-cn/MiniMax-M4" {
+		t.Fatalf("expected trimmed model 'minimax-cn/MiniMax-M4', got %q", stub.lastReq.Model)
+	}
 }
 
 type stubBusyAwareAskAdapter struct {

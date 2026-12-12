@@ -585,7 +585,11 @@ func (a *Adapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.Ask
 
 	ws := strings.TrimSpace(req.Workspace)
 	sessionID := strings.TrimSpace(req.SessionID)
-	var args []string
+	model := strings.TrimSpace(req.Model)
+	args := []string{"-p"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
 	if sessionID != "" {
 		entry, locErr := a.locateSessionFile(sessionID)
 		if locErr != nil {
@@ -595,10 +599,10 @@ func (a *Adapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.Ask
 		if ws == "" {
 			ws = entry.cwd
 		}
-		args = []string{"-p", "--session", entry.path, "--", req.Prompt}
+		args = append(args, "--session", entry.path, "--", req.Prompt)
 	} else {
 		sessionID = uuid.NewString()
-		args = []string{"-p", "--session-id", sessionID, "--", req.Prompt}
+		args = append(args, "--session-id", sessionID, "--", req.Prompt)
 	}
 	if ws == "" {
 		ws = "."
