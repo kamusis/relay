@@ -263,7 +263,7 @@ TIME                 LINK        DIRECTION             STATUS     PROMPT        
 ## Command Reference
 
 ### `relay ask` (Default Linkless Workflow)
-Send a prompt directly to any headless-capable target agent (`qoder`, `claude`, `codex`, `pi`, `agy`) without creating a link or requiring a source session adapter. Prints the reviewer's clean reply to `stdout`, prints session/audit provenance to `stderr`, and logs every turn in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
+Send a prompt directly to any headless-capable target agent (`qoder`, `claude`, `codex`, `pi`, `agy`) without creating a link or requiring a source session adapter. Supports `--model <model>` for explicit cross-model selection, prints the reviewer's clean reply to `stdout`, prints session/audit provenance to `stderr`, and logs every turn in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
 ```bash
 # Round 1: auto-reuses latest Qoder session for the worktree (or creates a new one in one turn)
 relay ask qoder -w .worktrees/fix-auth -t review -m "Review auth token refresh fix"

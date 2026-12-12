@@ -493,10 +493,12 @@ func TestAskAndParseAgyResultJSON(t *testing.T) {
 		return
 	}
 
-	// 2. End-to-end Ask with fake CLI returning fresh conversation ID
+	// 2. End-to-end Ask with fake CLI returning fresh conversation ID and forwarding --model
 	tmp := t.TempDir()
+	argsFile := filepath.Join(tmp, "agy-args.txt")
 	fakeAgy := filepath.Join(tmp, "fake-agy")
 	script := `#!/bin/sh
+printf '%s\n' "$@" > "` + argsFile + `"
 printf '%s\n' '{"conversation_id":"new-conv-7777","status":"SUCCESS","response":"Verdict: APPROVED\n"}'
 `
 	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
@@ -506,6 +508,7 @@ printf '%s\n' '{"conversation_id":"new-conv-7777","status":"SUCCESS","response":
 	ad := New(Config{BaseDir: tmp, CLIPath: fakeAgy})
 	resp, err := ad.Ask(context.Background(), adapter.AskRequest{
 		Workspace: tmp,
+		Model:     "Gemini 4 Carbon (High)",
 		Prompt:    "Review this diff",
 	})
 	if err != nil {
@@ -513,6 +516,10 @@ printf '%s\n' '{"conversation_id":"new-conv-7777","status":"SUCCESS","response":
 	}
 	if resp.SessionID != "new-conv-7777" || resp.Output != "Verdict: APPROVED" {
 		t.Fatalf("unexpected Ask response: %+v", resp)
+	}
+	argvBytes, _ := os.ReadFile(argsFile)
+	if !strings.Contains(string(argvBytes), "--model\nGemini 4 Carbon (High)\n") {
+		t.Fatalf("expected --model flag forwarded to agy, got:\n%s", string(argvBytes))
 	}
 }
 

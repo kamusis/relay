@@ -26,6 +26,7 @@ type askOptions struct {
 	Workspace            string
 	Template             string
 	Message              string
+	Model                string
 	ForceNew             bool
 	From                 string
 	Timeout              time.Duration
@@ -195,6 +196,7 @@ func executeAsk(
 	resp, askErr := asker.Ask(watchdog.Context(), adapter.AskRequest{
 		SessionID: sessionID,
 		Workspace: ws,
+		Model:     strings.TrimSpace(opts.Model),
 		Prompt:    finalPrompt,
 	})
 	if askErr != nil {
@@ -252,6 +254,7 @@ func newAskCmd() *cobra.Command {
 		wsFlag          string
 		templateFlag    string
 		msgFlag         string
+		modelFlag       string
 		forceNew        bool
 		fromFlag        string
 		timeoutFlag     time.Duration
@@ -314,6 +317,7 @@ fresh session, or pass '<agent>:<session_id>' to resume an exact session across 
 					Workspace:   wsFlag,
 					Template:    templateFlag,
 					Message:     msg,
+					Model:       modelFlag,
 					ForceNew:    forceNew,
 					From:        fromFlag,
 					Timeout:     timeout,
@@ -327,6 +331,7 @@ fresh session, or pass '<agent>:<session_id>' to resume an exact session across 
 	askCmd.Flags().StringVarP(&wsFlag, "workspace", "w", "", "Workspace/worktree directory for target agent (defaults to cwd)")
 	askCmd.Flags().StringVarP(&templateFlag, "template", "t", "", "Prompt template name (e.g. review, followup, supervise) or file path")
 	askCmd.Flags().StringVarP(&msgFlag, "message", "m", "", "Prompt message (use '-' to read from stdin)")
+	askCmd.Flags().StringVar(&modelFlag, "model", "", "Optional explicit model override for the target agent (e.g. 'vllm/qwen3.8-27b-fp8')")
 	askCmd.Flags().BoolVar(&forceNew, "new", false, "Force a fresh target session instead of reusing the latest workspace session")
 	askCmd.Flags().StringVar(&fromFlag, "from", "", "Optional caller label recorded in audit history (e.g. claude:652e7f08 or agy)")
 	askCmd.Flags().DurationVar(&timeoutFlag, "timeout", 0, "Maximum wall-clock execution timeout (defaults to RELAY_DELIVERY_TIMEOUT or 600s)")

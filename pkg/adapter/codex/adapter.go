@@ -405,6 +405,7 @@ func (a *Adapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.Ask
 	defer os.Remove(lastMsgPath)
 
 	var args []string
+	model := strings.TrimSpace(req.Model)
 	if sessionID != "" {
 		args = []string{
 			"exec", "resume", sessionID,
@@ -412,8 +413,11 @@ func (a *Adapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.Ask
 			"--skip-git-repo-check",
 			"--json",
 			"-o", lastMsgPath,
-			req.Prompt,
 		}
+		if model != "" {
+			args = append(args, "-m", model)
+		}
+		args = append(args, req.Prompt)
 	} else {
 		args = []string{
 			"exec",
@@ -422,8 +426,11 @@ func (a *Adapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.Ask
 			"--skip-git-repo-check",
 			"--json",
 			"-o", lastMsgPath,
-			req.Prompt,
 		}
+		if model != "" {
+			args = append(args, "-m", model)
+		}
+		args = append(args, req.Prompt)
 	}
 
 	cmd := exec.CommandContext(ctx, cliPath, args...)

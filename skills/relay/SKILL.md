@@ -21,7 +21,7 @@ export PATH=$PATH:$HOME/.local/bin
 
 | Operation | Command |
 | :--- | :--- |
-| **Ask / Peer Review (Default)** | `relay ask <qoder\|claude\|codex\|pi\|agy>[:id] -w <worktree> [-t review\|followup] -m "<prompt>" [--timeout 15m] [--idle-timeout 5m] [--new] [--json]` |
+| **Ask / Peer Review (Default)** | `relay ask <qoder\|claude\|codex\|pi\|agy>[:id] -w <worktree> [--model <model>] [-t review\|followup] -m "<prompt>" [--timeout 15m] [--idle-timeout 5m] [--new] [--json]` |
 | **Peek Live Progress** | `relay peek <worktree\|agent:id\|link> [--diff] [-f <file>] [--json]` |
 | **Steer (Hook Agents)** | `relay steer <worktree\|agent:id> -m "<correction>" [--blocking]` |
 | **Steer Queue & Hook** | `relay steer list [--all]` / `relay steer hook-install --agent all\|claude\|qoder\|pi [--status\|--uninstall]` / `relay steer drain --format hook-json --read-hook-stdin` |
@@ -38,10 +38,12 @@ Whenever the user asks to **"让 qoder 审一下当前代码"** (or asks Claude 
 ### Step 1: Dispatch Round 1 Review (1 Command)
 ```bash
 relay ask qoder -w <worktree_path> -t review -m "工单: <工单标题/ID>\nWorktree: <worktree_path>\n分支: <branch_name>\n【重点关注】<关注模块或改动说明>"
-# Or talk directly to Antigravity CLI (`agy`) in a dedicated session:
+# Or talk directly to Antigravity CLI (`agy`) or Pi with an explicit model override:
 relay ask agy --new -w <worktree_path> -m "<prompt>" --json
+relay ask pi --new --model "vllm/qwen3.8-27b-fp8" -w <worktree_path> -t review -m "<prompt>"
 ```
 - **Zero setup & live-TUI safety**: When given a bare agent name (`qoder`, `claude`, `codex`, `pi`, `agy`), `relay ask` automatically reuses the most recently updated idle session in `<worktree_path>` — skipping any `agy` session currently held open by an interactive TUI (`presence/<id>.lock`) — or creates a fresh headless session on the fly in the same single turn (pass `--new` to always start a dedicated session).
+- **Explicit model override (`--model`)**: Pass `--model <model>` (e.g., `vllm/qwen3.8-27b-fp8`, `minimax-cn/MiniMax-M4`, `Gemini 4 Carbon (High)`) to force a specific reviewer model—essential for cross-model review when only a single agent harness is installed.
 - **Clean output & provenance**: The reviewer's full reply is printed directly to `stdout` (immediately readable by the calling agent), while `[relay ask] session=<agent>:<short_id> tx=<tx_id>` is printed to `stderr` and audited in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
 - **Templates**: `-t review` drives `/verification-before-completion` (Phase A `ponytail-review` + Phase B architectural guardrails). Omit `-t` for freeform ad-hoc questions (`relay ask claude -w . -m "Check edge cases in pkg/steer"`, `relay ask agy --new -w . -m "..."`).
 - **Target choice**: Works identically across all headless receivers: `qoder`, `claude`, `codex`, `pi`, `agy`.

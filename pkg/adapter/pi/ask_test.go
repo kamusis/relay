@@ -94,7 +94,22 @@ fi
 		t.Fatalf("resume pi Ask argv =\n%q\nwant:\n%q", string(argv2), wantResume)
 	}
 
-	// 3. Empty stdout falls back to GetLatestAssistantOutput
+	// 3. Explicit Model forwards --model <pattern> before --session/--session-id
+	respModel, err := ad.Ask(context.Background(), adapter.AskRequest{
+		Workspace: ws,
+		Model:     "vllm/qwen3.8-27b-fp8",
+		Prompt:    "Cross-model review",
+	})
+	if err != nil {
+		t.Fatalf("Ask(model) error = %v", err)
+	}
+	argvModel, _ := os.ReadFile(argsFile)
+	wantModel := "-p\n--model\nvllm/qwen3.8-27b-fp8\n--session-id\n" + respModel.SessionID + "\n--\nCross-model review\n"
+	if string(argvModel) != wantModel {
+		t.Fatalf("model pi Ask argv =\n%q\nwant:\n%q", string(argvModel), wantModel)
+	}
+
+	// 4. Empty stdout falls back to GetLatestAssistantOutput
 	if err := os.WriteFile(modeFile, []byte("empty"), 0o600); err != nil {
 		t.Fatal(err)
 	}

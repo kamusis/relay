@@ -203,6 +203,7 @@ type Adapter interface {
 type AskRequest struct {
 	SessionID string // Optional existing session ID (exact or prefix) to resume; empty creates a new session
 	Workspace string // Working directory for the target agent
+	Model     string // Optional explicit model override passed to the target CLI (e.g. "vllm/qwen3.8-27b-fp8")
 	Prompt    string // Fully rendered prompt text
 }
 
