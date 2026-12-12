@@ -2,7 +2,7 @@
 
 > **Universal, zero-dependency, cross-agent communication CLI for AI coding assistants.**
 
-[![Go Version](https://img.shields.io/badge/Go-1.22+-00ADD8?style=flat&logo=go)](https://go.dev)
+[![Go Version](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Architecture](https://img.shields.io/badge/Architecture-CGO--Free%20%7C%20Stateless-brightgreen)](#core-design-principles)
 
@@ -32,12 +32,13 @@ Even though agents share the same codebase on disk, **their conversation session
 ## Core Features
 
 - **Zero Daemons & Single Binary**: Written in pure Go, CGO-free, requiring no persistent background services or external runtime dependencies.
-- **Session Mesh Architecture**: Create explicit, named, bidirectional communication channels (`Links`) between any two agent sessions across arbitrary topologies, automatically sorted by latest activity (`LAST RELAY`).
-- **Headless Peer Reviews**: Interacts directly with [Qoder CLI](https://qoder.com/cli) (`qodercli`) and the headless worker runtime (`qoder-worker-runtime`); reviews happen entirely in the background without needing the desktop GUI app open.
-- **Prompt Templates & Dual-Engine Verification**: Built-in prompt templates (`review`, `followup`) that automatically drive structured code reviews (`/verification-before-completion`, combining `ponytail-review` with architectural guardrails like `mopheus-code-review`), plus extensible custom templates.
+- **Direct Linkless `relay ask` & Cross-Model Review**: Invoke any headless-capable receiver (`qoder`, `claude`, `codex`, `pi`, `agy`) in a single command without pre-creating links, with `--model <model>` for explicit cross-model review and automatic live-TUI lock avoidance (`presence/<id>.lock` flock for `agy`).
+- **Session Mesh Architecture (Optional Links)**: Create explicit, named, bidirectional communication channels (`Links`) between any two agent sessions across arbitrary topologies, automatically sorted by latest activity (`LAST RELAY`), for async Antigravity IDE push or GUI-only Zed extraction.
+- **Idle Activity Watchdog & Timeout Control**: Combines a wall-clock cap (`--timeout` / `RELAY_DELIVERY_TIMEOUT`, default `600s`) with on-disk transcript activity polling (`--idle-timeout` / `RELAY_IDLE_TIMEOUT`, default `5m`) so active deep reviews finish while stalled workers fail fast.
+- **Prompt Templates & Dual-Engine Verification**: Built-in prompt templates (`review`, `followup`, `supervise`) that drive structured code reviews (`/verification-before-completion`, combining `ponytail-review` with architectural guardrails like `mopheus-code-review`) and live supervision, plus extensible custom templates.
 - **Transparent Cross-Boundary Support**: Automatically resolves Windows WSL / Linux / macOS boundary friction (reading desktop SQLite databases with WAL locks, auto-discovering Antigravity Language Server endpoints via `/proc`, and managing permissions).
-- **Concurrency & Safety**: File-locking (`flock`) prevents race conditions on link state, non-blocking OS lease-lock probing prevents premature output extraction, and fail-closed credential discovery protects tokens.
-- **Complete Audit Trail**: Append-only transaction logging (`~/.config/relay/history.jsonl`) tracking full payloads, delivery status, timestamps, and error diagnostics.
+- **Concurrency & Safety**: File-locking (`flock`) prevents race conditions on link and steer state, non-blocking OS lease-lock probing prevents colliding with active sessions or premature output extraction, and fail-closed credential discovery protects tokens.
+- **Complete Audit Trail**: Append-only transaction logging (`$RELAY_HOME/history.jsonl`, default `~/.config/relay/history.jsonl`) tracking full payloads, delivery status, timestamps, and error diagnostics.
 
 ---
 
@@ -53,7 +54,7 @@ Relay separates **who initiates a call (Caller)** from **who executes a headless
 | **Qoder CLI** (`qoder`, `qoderwork`, `qw`) | ✅ | ✅ (`qodercli -p -f json`) | ✅ | ✅ Source & Target | ✅ `settings.json` `PostToolUse` |
 | **Claude Code** (`claude`, `claudecode`) | ✅ | ✅ (`claude -p --output-format json`) | ✅ | ✅ Source & Target | ✅ `settings.json` (+ detects `settings.local.json`) |
 | **OpenAI Codex CLI** (`codex`) | ✅ | ✅ (`codex exec --json -o`) | ✅ | ✅ Source & Target | ❌ (uses separate `hooks.json`) |
-| **Pi Coding Agent** (`pi`, `pi-agent`) | ✅ | ✅ (`pi -p --session`) | ✅ | ✅ (`pull` in Zed `pi-acp`; `send` headless) | ✅ `extensions/relay-steer.ts` (`deliverAs: "steer"`) |
+| **Pi Coding Agent** (`pi`, `pi-agent`, `pi-coding-agent`) | ✅ | ✅ (`pi -p --session / --session-id`) | ✅ | ✅ (`pull` in Zed `pi-acp`; `send` headless) | ✅ `extensions/relay-steer.ts` (`deliverAs: "steer"`) |
 | **Google Antigravity** (`antigravity`, `agy`) | ✅ | ✅ (`agy -p` CLI; IDE uses async `send`) | ✅ | ✅ Source & Target (IDE async LS / CLI headless) | ➖ (use `send --to agy` in IDE) |
 | **Zed Native Agent** (`zed`, `zed-agent`) | ✅ | ❌ (GUI-only, no headless CLI) | ✅ | ⚠️ Source only (`ask` / `pull`) | ❌ |
 | **Any Other CLI / Agent / Shell** (Cursor, OpenCode, Qwen, Kimi, CI, human terminal) | ✅ | ❌ | ❌ | ❌ | ❌ |
@@ -161,7 +162,7 @@ sequenceDiagram
 ## Installation
 
 ### Prerequisites
-- **Go 1.22+** (to build from source)
+- **Go 1.26+** (to build from source)
 - **At least one headless receiver CLI** you want to call (e.g. `qodercli`, `claude`, `codex`, `pi`, or `agy`). No specific caller IDE is required.
 
 ### Install via Source
@@ -170,7 +171,7 @@ git clone https://github.com/kamusis/relay.git
 cd relay
 make install
 ```
-This builds and installs the binary to `~/.local/bin/relay` (or `$GOBIN`).
+This builds and installs the binary to `~/.local/bin/relay`.
 
 Ensure `~/.local/bin` is in your `PATH`:
 ```bash
@@ -183,98 +184,91 @@ export PATH=$PATH:$HOME/.local/bin
 
 > [!TIP]
 > **Autonomous Agent Mode vs. Manual CLI Mode**
-> In daily development, **you don't even need to run these CLI commands manually**. Simply tell Antigravity in your chat window: *"Have Qoder review my changes"*. 
-> Antigravity will autonomously discover sessions, create the link, dispatch the `-t review` request, pull the verdict via `relay send --to agy`, fix blocking issues, and follow up until approved.
-> The manual CLI steps below show what Antigravity executes under the hood (and what human developers can run from a terminal).
+> In daily development, **you don't even need to run these CLI commands manually**. Simply tell your primary coding agent (Antigravity, Claude Code, Codex, Zed, Pi, etc.): *"Have Qoder review my changes"*.
+> With `skills/relay/SKILL.md`, the primary agent autonomously runs linkless `relay ask` with `-t review`, reads the verdict directly from `stdout`, fixes blocking issues, and sends `-t followup` to the returned session ID until approved.
+> The manual CLI steps below show what happens under the hood (and what human developers can run from any terminal).
 
-### 1. Discover Active Sessions
-Inspect conversation sessions across all connected agents in the current workspace:
+### 1. Dispatch Round 1 Peer Review (Linkless Default)
+Send a structured review request directly to any headless receiver (`qoder`, `claude`, `codex`, `pi`, `agy`) without setting up links:
 ```bash
-relay session list
+# Auto-reuses the latest idle Qoder session for the worktree, or creates one in a single turn
+relay ask qoder -w .worktrees/auth-refactor -t review -m "Commit: 28ef9212 on main\nWorktree: .worktrees/auth-refactor"
+
+# Or start a dedicated session with explicit cross-model override (--model)
+relay ask pi --new --model "vllm/qwen3.8-27b-fp8" -w .worktrees/auth-refactor -t review -m "Review auth token refresh fix"
+relay ask agy --new -w .worktrees/auth-refactor -m "Double-check race conditions in pkg/steer"
 ```
-Output:
+The reviewer's full Markdown verdict prints cleanly to `stdout`, while session provenance prints to `stderr`:
 ```text
-AGENT         SESSION ID                            UPDATED    TITLE                            WORKSPACE
-antigravity   3dfb0b87-f23a-4dc7-b7e5-27677ced4323  2m ago     Feature Implementation           /path/to/project
-qoder         e959378f-57da-496f-93e2-ff7092aa1e02  5m ago     Repository Architecture Review   /path/to/project
+[relay ask] session=qoder:e959378f tx=4c81a20e
 ```
 
-### 2. Establish a Named Link
-Link the Antigravity coder session and the Qoder reviewer session:
+### 2. Multi-Round Follow-up Review
+After fixing blocking comments and verifying tests locally, continue the exact reviewer session using `-t followup`:
 ```bash
-relay link create dev-review 3dfb0b87 e959378f
+relay ask qoder:e959378f -t followup -m "Addressed all blocking review comments; go test -race passes"
 ```
+Repeat until the reviewer outputs `Verdict: APPROVED`.
 
-View active links (automatically sorted by most recently active `LAST RELAY`):
+### 3. Inspect Audit Log
+Every `relay ask`, `relay send`, and `relay pull` turn is recorded in `$RELAY_HOME/history.jsonl`:
 ```bash
-relay link list
-```
-Output:
-```text
-LINK        ENDPOINT A                                   ENDPOINT B                                   LAST RELAY
-dev-review  antigravity:3dfb0b87 (Feature Implementation) qoder:e959378f (Architecture Review)         -
-```
-
-### 3. Relay Review Request to Reviewer
-Send a review request using the built-in **`review` template** to automatically drive dual-engine verification:
-```bash
-# Template Mode: wraps prompt with /verification-before-completion directives
-relay send dev-review --to qoder -t review -m "Commit: 28ef9212 on main\nWorktree: .worktrees/auth-refactor"
-
-# Or Direct Message Mode: sends freeform message without template
-relay send dev-review --to qoder -m "Please check if there are any race conditions in this helper"
-```
-Qoder runs headlessly in the background, executing verification tools (`git log`, `go test`, file inspections) and producing an authoritative review report.
-
-### 4. Relay Review Verdict Back to Coder
-Once Qoder finishes, relay its review findings back to Antigravity:
-```bash
-# Pure forwarding mode: injects Qoder's complete review verdict into Antigravity
-relay send dev-review --to agy
-
-# Or forward and annotate with a directive:
-relay send dev-review --to agy -m "Please address priority items from Qoder's review" --append
-```
-Antigravity receives the complete Markdown review directly in its conversation context and begins applying fixes.
-
-### 5. Multi-Round Follow-up (Follow-up Review)
-If Qoder requested changes, send the fix verification using the **`followup` template**:
-```bash
-relay send dev-review --to qoder -t followup -m "Addressed all blocking review comments; all unit tests pass"
-```
-Once Qoder gives the final approval (`Verdict: APPROVED`), pull the confirmation back:
-```bash
-relay send dev-review --to agy
-```
-
-### 6. Inspect Audit Log
-```bash
-relay log dev-review -n 5
+relay log ask -n 5
 ```
 Output:
 ```text
 TIME                 LINK        DIRECTION             STATUS     PROMPT                BODY SNIPPET
-2026-11-01 00:36:33  dev-review  qoder -> antigravity  delivered  Here is Qoder's rev... ## Independent Verification...
-2026-11-01 00:33:23  dev-review  antigravity -> qoder  delivered  Please review the l... Completed all targeted fixes...
+2026-12-12 14:26:08  ask         cli -> qoder          delivered  请针对上一轮审查...   Verdict: APPROVED...
+2026-12-12 14:19:41  ask         cli -> qoder          delivered  请严格执行 /verifi... ## Independent Verification...
 ```
+
+<details>
+<summary><strong>Optional: Bidirectional Link Quick Start (Antigravity IDE Async Push / GUI-only Zed)</strong></summary>
+
+Use `relay link` + `relay send` / `relay pull` when pushing replies asynchronously into an open **Antigravity IDE** chat window, extracting outputs from GUI-only **Zed**, or forwarding between two existing sessions from an external terminal without `-m`:
+
+```bash
+# 1. Discover active sessions in the current workspace
+relay session list
+
+# 2. Establish a named link (endpoints require '<agent>:<session_id>' format, or shorthand flags like --agy/--qoder)
+relay link create dev-review agy:3dfb0b87 qoder:e959378f
+relay link list
+
+# 3. Send a template-driven review request to Qoder
+relay send dev-review --to qoder -t review -m "Commit: 28ef9212 on main\nWorktree: .worktrees/auth-refactor"
+
+# 4. Push Qoder's latest review verdict asynchronously into Antigravity IDE (or pull synchronously to stdout)
+relay send dev-review --to agy
+relay send dev-review --to agy -m "Please address priority items from Qoder's review" --append
+relay pull dev-review --from qoder
+
+# 5. Inspect link-scoped audit history
+relay log dev-review -n 5
+```
+
+</details>
 
 ---
 
 ## Command Reference
 
 ### `relay ask` (Default Linkless Workflow)
-Send a prompt directly to any headless-capable target agent (`qoder`, `claude`, `codex`, `pi`, `agy`) without creating a link or requiring a source session adapter. Supports `--model <model>` for explicit cross-model selection, prints the reviewer's clean reply to `stdout`, prints session/audit provenance to `stderr`, and logs every turn in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
+Send a prompt directly to any headless-capable target agent (`qoder`, `claude`, `codex`, `pi`, `agy`) without creating a link or requiring a source session adapter. Automatically reuses the latest idle workspace session (skipping `agy` sessions held open by an interactive TUI), prints the reviewer's clean reply to `stdout`, prints session/audit provenance to `stderr`, and logs every turn in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
 ```bash
-# Round 1: auto-reuses latest Qoder session for the worktree (or creates a new one in one turn)
+# Round 1: auto-reuses latest idle Qoder session for the worktree (or creates a new one in one turn)
 relay ask qoder -w .worktrees/fix-auth -t review -m "Review auth token refresh fix"
 
 # Round 2: continue the exact session returned on stderr
 relay ask qoder:2a037e6d -t followup -m "Fixed B1 and B2; go test -race passes"
 
-# Ask Claude Code, Codex, or Pi directly (pass --new to force a fresh session)
-relay ask claude --new -w . -m "Check nil pointer edge cases in pkg/steer"
-relay ask codex -w . -t review -m "Verify lock ordering"
-relay ask pi -w . -m "Summarize recent commits" --json
+# Explicit cross-model selection (--model works across qoder, claude, codex, pi, and agy)
+relay ask pi --new --model "vllm/qwen3.8-27b-fp8" -w . -t review -m "Check edge cases"
+relay ask agy --new --model "Gemini 4 Carbon (High)" -w . -m "Verify lock ordering" --json
+
+# Ask Claude Code or Codex directly, with custom wall-clock/idle timeouts or stdin prompt (-m -)
+relay ask claude --new -w . --timeout 30m --idle-timeout 10m -m "Audit concurrency in pkg/steer"
+relay ask codex -w . --from agy:3dfb0b87 -t review -m - < review-context.md
 ```
 
 ### `relay session list`
@@ -283,11 +277,12 @@ Discover local conversation sessions.
 # List sessions for current directory workspace
 relay session list
 
-# Filter by workspace directory
+# Filter by workspace directory, or list across all workspaces
 relay session list -w /path/to/repo
+relay session list --all
 
-# Filter by specific agent (agy, zed, qoder, claude, codex, pi)
-relay session list --agent qoder
+# Filter by specific agent (agy, zed, qoder, claude, codex, pi) and limit per agent (default: 20)
+relay session list --agent qoder -n 10
 
 # List global / scratch sessions without a workspace
 relay session list -g
@@ -296,8 +291,9 @@ relay session list -g
 ### `relay link` (Optional Bidirectional Channel Mode)
 Manage named bidirectional communication channels for bridging two live chat sessions from an external terminal or asynchronously pushing messages into an Antigravity chat pane. Links are sorted by `LAST RELAY` activity descending.
 ```bash
-# Create a link (supports UUID prefixes)
-relay link create <link-name> <session-a> <session-b>
+# Create a link using '<agent>:<session_id>' (supports UUID prefixes) or shorthand flags (--agy/--qoder/--pi/--zed)
+relay link create <link-name> <agent1>:<session-a> <agent2>:<session-b>
+relay link create dev-review --agy 3dfb0b87 --qoder e959378f
 
 # List all links with last relay status (most active links first)
 relay link list
@@ -310,18 +306,18 @@ relay link rm <link-name>
 ```
 
 ### `relay send`
-Transmit outputs or explicit messages between linked agents.
+Transmit outputs or explicit messages between linked agents. Supports `--timeout` (default `600s`), `--idle-timeout` (default `5m`, `0` disables), and `-f`/`--force` (bypass source busy-state check when extracting output).
 ```bash
 # 1. Direct Message Mode (sends freeform message, bypasses source transcript & busy checks)
 relay send <link-name> --to <target-agent> -m "Review commit 28ef9212 focusing on security"
 
-# 2. Template-Driven Review Mode (applies template to structure the review request)
-relay send <link-name> --to <target-agent> -t review -m "Ticket: MOC-102\nWorktree: .worktrees/auth"
+# 2. Template-Driven Review Mode (with optional custom execution/idle timeouts for large PRs)
+relay send <link-name> --to <target-agent> -t review --timeout 30m --idle-timeout 10m -m "Ticket: MOC-102\nWorktree: .worktrees/auth"
 
 # 3. Follow-up Review Mode (verifies closure of blocking items from previous rounds)
 relay send <link-name> --to <target-agent> -t followup -m "Fixed parser boundary regression"
 
-# 4. Pure Forwarding Mode (automatically extracts counterpart's latest assistant output)
+# 4. Pure Forwarding Mode (automatically extracts counterpart's latest assistant output; add -f to bypass busy check)
 relay send <link-name> --to <target-agent>
 
 # 5. Forward + Append Mode (extracts counterpart's latest output and annotates with directive)
@@ -338,13 +334,13 @@ relay pull <link-name> --from qoder
 ### `relay peek`
 Capture a read-only live progress snapshot for a worktree directory, an agent session (`<agent>:<session_id>`), or a link name — even while the worker's turn is still in progress. Combines Git branch/commits/dirty files/diff, sibling worktrees, live session status (`working`/`idle`), and pending steers.
 ```bash
-# Inspect a feature worktree with file-filtered unified diff
-relay peek .worktrees/fix-auth --diff -f server/auth.go
+# Inspect a feature worktree with file-filtered unified diff, custom base ref, commit limit, or diff cap
+relay peek .worktrees/fix-auth --diff -f server/auth.go --base main -n 10 --max-diff 16000
 
-# Inspect a live agent session or link (supports --json for supervision loops)
+# Inspect a live agent session or link (use -e/--endpoint to filter a link to one side; --json for supervision loops)
 relay peek zed:8878e5d3
 relay peek qoder:e09937bb --diff --json
-relay peek review-mopheus
+relay peek review-mopheus -e qoder
 ```
 
 ### `relay steer`
@@ -413,8 +409,8 @@ Relay includes a built-in template engine to standardize agent-to-agent prompts,
 
 You can add your own prompt templates without modifying or recompiling Relay.
 
-#### Option 1: Global Templates Directory (`~/.config/relay/templates/`)
-Drop any `.tmpl`, `.md`, or `.txt` file into `~/.config/relay/templates/`:
+#### Option 1: Global Templates Directory (`$RELAY_HOME/templates/`, default `~/.config/relay/templates/`)
+Drop any `.tmpl`, `.md`, or `.txt` file into `~/.config/relay/templates/` (or `$RELAY_HOME/templates/`):
 
 ```bash
 mkdir -p ~/.config/relay/templates
@@ -438,19 +434,22 @@ NAME      SOURCE                                            DESCRIPTION
 followup  builtin                                           Follow-up review verifying closure...
 review    builtin                                           Initial dual-engine code review...
 security  ~/.config/relay/templates/security.tmpl           Custom template from ...
+supervise builtin                                           Live progress supervision prompt...
 ```
 
 Then invoke it via `-t`:
 ```bash
+relay ask qoder -w . -t security -m "重点检查新加的 RPC 接口参数校验"
+# Or in link mode:
 relay send dev-review --to qoder -t security -m "重点检查新加的 RPC 接口参数校验"
 ```
 
-> **Overriding Built-ins**: If you place a file named `review.tmpl` in `~/.config/relay/templates/`, Relay will prioritize your custom template over the built-in one.
+> **Overriding Built-ins**: If you place a file named `review.tmpl` in `$RELAY_HOME/templates/` (default `~/.config/relay/templates/`), Relay will prioritize your custom template over the built-in one.
 
 #### Option 2: Direct File Path
 You can also supply an arbitrary relative or absolute file path to `-t`:
 ```bash
-relay send dev-review --to qoder -t ./prompts/pr-audit.md -m "PR #42 scope"
+relay ask qoder -w . -t ./prompts/pr-audit.md -m "PR #42 scope"
 ```
 
 ### Template Syntax & Available Variables
@@ -460,10 +459,12 @@ Templates use standard Go `text/template` syntax and have access to the followin
 | Variable | Description | Example |
 |---|---|---|
 | `{{.Message}}` | Content passed via the `-m` CLI flag | `Ticket: MOC-102\nWorktree: ...` |
-| `{{.Link}}` | Name of the active link channel | `dev-review` |
+| `{{.Link}}` | Name of the active link channel (empty in `relay ask`) | `dev-review` |
 | `{{.Output}}` | Extracted counterpart output (when `--append` is used) | Markdown report text |
-| `{{.FromAgent}}` | Originating agent name | `antigravity` |
+| `{{.FromAgent}}` | Originating agent name (or `--from` label in `relay ask`) | `antigravity` |
+| `{{.FromSession}}` | Originating session ID (link mode) | `3dfb0b87-...` |
 | `{{.ToAgent}}` | Destination agent name | `qoder` |
+| `{{.ToSession}}` | Destination session ID (when resuming or linked) | `e959378f-...` |
 
 *Note: If your template is a plain text/markdown file without `{{...}}` tags, Relay will automatically and safely append your `-m` message to the end of the template.*
 
@@ -498,7 +499,7 @@ Templates use standard Go `text/template` syntax and have access to the followin
 ### Pi Coding Agent (`pi` / Zed `pi-acp`)
 - **Session Storage**: Reads Pi v3 tree-structured JSONL sessions directly from `~/.pi/agent/sessions/` (honoring `PI_CODING_AGENT_DIR` and `PI_CODING_AGENT_SESSION_DIR`), walking `parentId` chains from the active leaf so abandoned `/tree` branches are never read.
 - **Zed Orchestrator Workflow**: Inside Zed (`pi-acp`), Pi exposes `$PI_SESSION_ID` to its bash tool. Link `pi:$PI_SESSION_ID` to `qoder:<id>`, dispatch reviews via `relay send --to qoder -t review`, and consume verdicts synchronously via `relay pull <link> --from qoder` (avoiding external writes to `pi-acp`'s in-memory session tree).
-- **Headless Worker Delivery**: For background Pi sessions not open in Zed, `relay send --to pi` invokes `pi -p --session <session-file> -- <payload>`.
+- **Headless Ask & Delivery**: Supports direct linkless `relay ask pi` (invoking `pi -p [--model <model>] --session-id <uuid> -- <prompt>` for new sessions or `--session <session-file>` for follow-ups), as well as background `relay send --to pi`.
 
 ### Hook & Extension Integration (Mid-Turn Steering)
 - **Trigger Scope (Low Overhead)**: Steering drains only run after mutating or command-execution tool calls — `Edit|Write|MultiEdit|Bash` for Claude Code and Qoder CLI (`PostToolUse` hook), and `edit` / `write` / `bash` for Pi (`tool_result` extension). Read-only tools (`Read`, `Grep`, `Glob`) do not invoke `relay`.
@@ -531,6 +532,9 @@ Templates use standard Go `text/template` syntax and have access to the followin
 | `PI_CODING_AGENT_DIR` | Override Pi agent configuration root directory | `~/.pi/agent` |
 | `PI_CODING_AGENT_SESSION_DIR` | Override Pi session storage directory | `~/.pi/agent/sessions` |
 | `ZED_THREADS_DB_PATH` | Explicit path to Zed native Agent `threads.db` database | Auto-detected |
+| `AGY_CLI_PATH` | Explicit path to `agy` (Antigravity CLI) binary | Auto-detected |
+| `ANTIGRAVITY_BASE_DIR` | Override Antigravity data directory (supports PATH-list separated IDE + CLI roots) | `~/.gemini/antigravity` + `~/.gemini/antigravity-cli` |
+| `ANTIGRAVITY_CONVERSATION_ID` | Active Antigravity conversation ID (allows self-invocation to bypass busy-turn check) | Unset |
 | `ANTIGRAVITY_LS_ADDRESS` | Override Antigravity Language Server address (e.g. `127.0.0.1:44987`) | Auto-discovered |
 | `ANTIGRAVITY_CSRF_TOKEN` | Override Antigravity Language Server CSRF token | Auto-discovered |
 
@@ -541,7 +545,7 @@ Templates use standard Go `text/template` syntax and have access to the followin
 1. **Stateless Execution**: `relay` runs, completes the command, and exits. No background memory footprint, no dangling listeners.
 2. **Explicit Routing**: Every transmission explicitly specifies the link and target agent. No hidden state or accidental deliveries.
 3. **Stale-Turn Protection**: Hard-fails if an agent's latest turn is in-progress, not generated by an assistant, or missing text content.
-4. **Concurrency Safety**: Cross-process file locks (`flock`) ensure atomic mutations to `~/.config/relay/links.json` even under parallel agent execution.
+4. **Concurrency Safety**: Cross-process file locks (`flock`) ensure atomic mutations to `$RELAY_HOME/links.json` and `$RELAY_HOME/steer.jsonl` even under parallel agent execution.
 5. **No CGO**: Compiled statically without CGO dependencies for instant cross-platform portability.
 
 ---
@@ -549,7 +553,8 @@ Templates use standard Go `text/template` syntax and have access to the followin
 ## Roadmap
 
 - [x] Antigravity, Zed native Agent (`zed`), Qoder, Pi Coding Agent (`pi` / Zed `pi-acp`), Claude Code (`claude`), and OpenAI Codex CLI (`codex`) adapters
-- [x] Direct linkless `relay ask` workflow for one-command headless peer reviews (`qoder`, `claude`, `codex`, `pi`)
+- [x] Direct linkless `relay ask` workflow for one-command headless peer reviews (`qoder`, `claude`, `codex`, `pi`, `agy`) with `--model` cross-model selection
+- [x] Wall-clock execution timeout & on-disk idle activity watchdog (`--timeout` / `--idle-timeout`) plus Antigravity CLI active-TUI presence flock protection
 - [x] Live progress inspection (`relay peek`) and mid-turn steering (`relay steer` + `hook-install` for Claude Code, Qoder CLI, and Pi)
 - [x] Synchronous `relay pull` for active editor orchestrator sessions
 - [x] Isolated state directory override via `RELAY_HOME`
