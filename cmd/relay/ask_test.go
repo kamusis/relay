@@ -302,3 +302,60 @@ func TestAskFlagsIncludeTimeoutAndIdleTimeout(t *testing.T) {
 		t.Fatal("expected --idle-timeout flag on ask command")
 	}
 }
+
+type stubBusyAwareAskAdapter struct {
+	stubAskAdapter
+	busyIDs map[string]bool
+}
+
+func (s *stubBusyAwareAskAdapter) IsSessionActiveElsewhere(sessionID string) bool {
+	return s.busyIDs[sessionID]
+}
+
+func TestExecuteAskSkipsSessionsActiveInLiveTUI(t *testing.T) {
+	tmp := t.TempDir()
+	histStore := history.NewStore(filepath.Join(tmp, "history.jsonl"))
+	promptMgr := prompt.NewManager("")
+
+	// Case 1: Newest session is active in a live TUI, second session is idle -> auto-reuses second session
+	agyStub := &stubBusyAwareAskAdapter{
+		stubAskAdapter: stubAskAdapter{
+			agentType: adapter.AgentAntigravity,
+			sessions: []adapter.Session{
+				{ID: "busy-tui-1111", Agent: adapter.AgentAntigravity, Workspace: tmp},
+				{ID: "idle-cli-2222", Agent: adapter.AgentAntigravity, Workspace: tmp},
+			},
+			resp: &adapter.AskResponse{SessionID: "idle-cli-2222", Output: "ok idle"},
+		},
+		busyIDs: map[string]bool{"busy-tui-1111": true},
+	}
+	reg := registry.New()
+	reg.Register(agyStub)
+
+	var out, errOut bytes.Buffer
+	if err := executeAsk(context.Background(), nil, &out, &errOut, reg, histStore, promptMgr, askOptions{
+		Target:    "agy",
+		Workspace: tmp,
+		Message:   "diagnose",
+	}); err != nil {
+		t.Fatalf("executeAsk(skip busy) error = %v", err)
+	}
+	if agyStub.lastReq.SessionID != "idle-cli-2222" {
+		t.Fatalf("expected auto-reuse to skip busy TUI and pick idle-cli-2222, got %q", agyStub.lastReq.SessionID)
+	}
+
+	// Case 2: All existing workspace sessions are active in live TUIs -> starts a fresh session (empty SessionID)
+	agyStub.busyIDs["idle-cli-2222"] = true
+	agyStub.resp = &adapter.AskResponse{SessionID: "fresh-cli-3333", Output: "ok fresh"}
+	out.Reset()
+	if err := executeAsk(context.Background(), nil, &out, &errOut, reg, histStore, promptMgr, askOptions{
+		Target:    "agy",
+		Workspace: tmp,
+		Message:   "diagnose fresh",
+	}); err != nil {
+		t.Fatalf("executeAsk(all busy -> fresh) error = %v", err)
+	}
+	if agyStub.lastReq.SessionID != "" {
+		t.Fatalf("expected empty SessionID (fresh session) when all workspace sessions are locked by TUIs, got %q", agyStub.lastReq.SessionID)
+	}
+}

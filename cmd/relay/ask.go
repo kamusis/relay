@@ -109,9 +109,20 @@ func executeAsk(
 		}
 	}
 
-	// Reuse the newest session for this workspace unless --new or an explicit session ID was supplied.
+	// Reuse the newest idle session for this workspace unless --new or an explicit session ID was supplied.
+	// If the adapter can detect sessions held open by an interactive TUI/GUI, skip those so
+	// headless callers never collide with a live user session (starting a fresh session if all are busy).
 	if sessionID == "" && !opts.ForceNew && ws != "" {
-		if sessions, listErr := ad.ListSessions(ws, 1); listErr == nil && len(sessions) > 0 {
+		if checker, ok := ad.(adapter.SessionAvailabilityChecker); ok {
+			if sessions, listErr := ad.ListSessions(ws, 20); listErr == nil {
+				for _, s := range sessions {
+					if !checker.IsSessionActiveElsewhere(s.ID) {
+						sessionID = s.ID
+						break
+					}
+				}
+			}
+		} else if sessions, listErr := ad.ListSessions(ws, 1); listErr == nil && len(sessions) > 0 {
 			sessionID = sessions[0].ID
 		}
 	}

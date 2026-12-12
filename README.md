@@ -54,7 +54,7 @@ Relay separates **who initiates a call (Caller)** from **who executes a headless
 | **Claude Code** (`claude`, `claudecode`) | ✅ | ✅ (`claude -p --output-format json`) | ✅ | ✅ Source & Target | ✅ `settings.json` (+ detects `settings.local.json`) |
 | **OpenAI Codex CLI** (`codex`) | ✅ | ✅ (`codex exec --json -o`) | ✅ | ✅ Source & Target | ❌ (uses separate `hooks.json`) |
 | **Pi Coding Agent** (`pi`, `pi-agent`) | ✅ | ✅ (`pi -p --session`) | ✅ | ✅ (`pull` in Zed `pi-acp`; `send` headless) | ✅ `extensions/relay-steer.ts` (`deliverAs: "steer"`) |
-| **Google Antigravity** (`antigravity`, `agy`) | ✅ | ❌ (IDE async LS only) | ✅ | ✅ Source & Async Target (`send --to agy`) | ➖ (use `send --to agy` queue) |
+| **Google Antigravity** (`antigravity`, `agy`) | ✅ | ✅ (`agy -p` CLI; IDE uses async `send`) | ✅ | ✅ Source & Target (IDE async LS / CLI headless) | ➖ (use `send --to agy` in IDE) |
 | **Zed Native Agent** (`zed`, `zed-agent`) | ✅ | ❌ (GUI-only, no headless CLI) | ✅ | ⚠️ Source only (`ask` / `pull`) | ❌ |
 | **Any Other CLI / Agent / Shell** (Cursor, OpenCode, Qwen, Kimi, CI, human terminal) | ✅ | ❌ | ❌ | ❌ | ❌ |
 
@@ -78,7 +78,7 @@ graph TD
     Dispatcher --> Registry
 
     subgraph Adapters ["Pluggable Agent Adapters"]
-        AGY["Antigravity Adapter<br/>(Language Server agentapi + SQLite)"]
+        AGY["Antigravity Adapter<br/>(IDE LS agentapi + CLI agy -p + SQLite)"]
         Qoder["Qoder Adapter<br/>(JSONL + qodercli Headless Ask/Deliver)"]
         Claude["Claude Code Adapter<br/>(JSONL + claude -p Headless Ask/Deliver)"]
         Codex["Codex Adapter<br/>(Rollout JSONL + codex exec Ask/Deliver)"]
@@ -107,7 +107,7 @@ sequenceDiagram
     actor Dev as Developer
     participant Orch as Primary Agent (Any CLI/IDE)
     participant Relay as Relay CLI
-    participant Reviewer as Headless Reviewer (Qoder/Claude/Codex/Pi)
+    participant Reviewer as Headless Reviewer (Qoder/Claude/Codex/Pi/AGY)
 
     Dev->>Orch: "Have Qoder review my changes"
     Orch->>Relay: relay ask qoder --new -w .worktrees/feat-x -t review -m "..."
@@ -162,7 +162,7 @@ sequenceDiagram
 
 ### Prerequisites
 - **Go 1.22+** (to build from source)
-- **At least one headless receiver CLI** you want to call (e.g. `qodercli`, `claude`, `codex`, or `pi`). No specific caller IDE is required.
+- **At least one headless receiver CLI** you want to call (e.g. `qodercli`, `claude`, `codex`, `pi`, or `agy`). No specific caller IDE is required.
 
 ### Install via Source
 ```bash
@@ -263,7 +263,7 @@ TIME                 LINK        DIRECTION             STATUS     PROMPT        
 ## Command Reference
 
 ### `relay ask` (Default Linkless Workflow)
-Send a prompt directly to any headless-capable target agent (`qoder`, `claude`, `codex`, `pi`) without creating a link or requiring a source session adapter. Prints the reviewer's clean reply to `stdout`, prints session/audit provenance to `stderr`, and logs every turn in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
+Send a prompt directly to any headless-capable target agent (`qoder`, `claude`, `codex`, `pi`, `agy`) without creating a link or requiring a source session adapter. Prints the reviewer's clean reply to `stdout`, prints session/audit provenance to `stderr`, and logs every turn in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
 ```bash
 # Round 1: auto-reuses latest Qoder session for the worktree (or creates a new one in one turn)
 relay ask qoder -w .worktrees/fix-auth -t review -m "Review auth token refresh fix"
@@ -471,10 +471,10 @@ Templates use standard Go `text/template` syntax and have access to the followin
 
 ## Agent Integration Details
 
-### Google Antigravity
-- **Discovery**: Automatically locates running `language_server` instances by inspecting `/proc` on Linux or `ps`/`lsof` on macOS.
-- **Authentication**: Dynamically extracts CSRF tokens and port bindings, validating endpoints with fail-closed semantics.
-- **Delivery**: Dispatches messages directly into the IDE extension runtime via `agentapi send-message`.
+### Google Antigravity (`antigravity`, `agy`)
+- **Dual-Surface Discovery**: Automatically discovers both Antigravity IDE (`~/.gemini/antigravity`) and Antigravity CLI (`~/.gemini/antigravity-cli`), deduplicating symlinked roots and honoring `ANTIGRAVITY_BASE_DIR`.
+- **IDE Path**: Automatically locates running `language_server` instances by inspecting `/proc` on Linux or `ps`/`lsof` on macOS, extracting CSRF tokens and port bindings with fail-closed semantics, and dispatching via `agentapi send-message`.
+- **CLI Path (`agy`)**: Supports linkless `relay ask agy` and headless `Deliver` via `agy --dangerously-skip-permissions --output-format json [--conversation <id>] -p=<prompt>` (honoring `AGY_CLI_PATH`). Automatically strips SSH session markers (`SSH_CONNECTION`, `SSH_CLIENT`, `SSH_TTY`) so remote callers authenticate cleanly, and probes `presence/<id>.lock` via non-blocking `flock` so headless runs never collide with a live interactive `agy` TUI.
 
 ### Qoder (CLI & Headless Worker)
 - **Supported Surfaces**: Operates directly via the standalone [Qoder CLI](https://qoder.com/cli) (`qodercli`), with automatic fallback to the headless worker runtime (`qoder-worker-runtime`) bundled with [Qoder](https://qoder.com/qoder) desktop.

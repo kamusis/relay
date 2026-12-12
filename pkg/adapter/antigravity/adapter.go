@@ -137,6 +137,24 @@ func transcriptFullPathIn(baseDir, sessionID string) string {
 	return filepath.Join(baseDir, "brain", sessionID, ".system_generated", "logs", "transcript_full.jsonl")
 }
 
+func presenceLockPathIn(baseDir, sessionID string) string {
+	return filepath.Join(baseDir, "presence", sessionID+".lock")
+}
+
+// IsSessionActiveElsewhere implements adapter.SessionAvailabilityChecker by probing
+// whether another live `agy` process holds an exclusive flock on presence/<id>.lock.
+func (a *Adapter) IsSessionActiveElsewhere(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	sess, baseDir, _, err := a.resolveSession(sid)
+	if err != nil {
+		return false
+	}
+	return probePresenceLocked(presenceLockPathIn(baseDir, sess.ID))
+}
+
 // openDBIn opens the SQLite conversation summaries database in baseDir in read-only mode.
 func openDBIn(baseDir string) (*sql.DB, error) {
 	path := dbPathIn(baseDir)
@@ -616,9 +634,13 @@ func (a *Adapter) Ask(ctx context.Context, req adapter.AskRequest) (*adapter.Ask
 	ws := strings.TrimSpace(req.Workspace)
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID != "" {
-		sess, err := a.GetSession(sessionID)
+		sess, baseDir, _, err := a.resolveSession(sessionID)
 		if err != nil {
 			return nil, err
+		}
+		lockPath := presenceLockPathIn(baseDir, sess.ID)
+		if probePresenceLocked(lockPath) {
+			return nil, fmt.Errorf("antigravity session %s is currently open in an active agy TUI (%s is locked); use 'relay ask agy --new' to start a dedicated session instead of sharing a live TUI", adapter.ShortID(sess.ID), lockPath)
 		}
 		sessionID = sess.ID
 		if ws == "" {

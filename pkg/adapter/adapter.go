@@ -230,6 +230,14 @@ type ActivityMonitor interface {
 	ActivitySignature(sessionID, workspace string) (string, error)
 }
 
+// SessionAvailabilityChecker is optionally implemented by adapters that can detect
+// whether a session is currently held open by an interactive TUI/GUI process
+// (for example, via an OS flock on a presence lock file), so linkless `relay ask`
+// auto-reuse skips busy interactive sessions instead of colliding with them.
+type SessionAvailabilityChecker interface {
+	IsSessionActiveElsewhere(sessionID string) bool
+}
+
 // ParseCLIResultJSON extracts session_id, result text, and is_error from the JSON result envelope
 // emitted by Claude Code (`--output-format json`) and Qoder CLI (`-f json`).
 func ParseCLIResultJSON(raw []byte) (sessionID, result string, isError bool, ok bool) {
