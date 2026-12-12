@@ -1,14 +1,14 @@
 ---
 name: relay
-description: Cross-agent communication, direct headless peer review (`relay ask`), live progress inspection (`relay peek`), and mid-turn steering (`relay steer`) across Qoder CLI, Claude Code, Codex CLI, Pi Coding Agent, Google Antigravity, and Zed. Use whenever the user asks to have another agent review code, ask Qoder/Claude/Codex/Pi for a second opinion, inspect in-flight worktrees/sessions, steer a running worker, or bridge sessions via links (e.g., "让 qoder 审一下当前代码", "用 claude/codex 复核", "relay ask", "relay peek", "relay steer", "把 agy 会话发给 qoder", "relay send", "relay pull"). Defaults to linkless one-command `relay ask` (works from any agent or shell); keeps `relay link`/`send`/`pull` for external terminal bridging or async push into Antigravity chat.
+description: Cross-agent communication, direct headless peer review (`relay ask`), live progress inspection (`relay peek`), and mid-turn steering (`relay steer`) across Qoder CLI, Claude Code, Codex CLI, Pi Coding Agent, Google Antigravity (CLI & IDE), and Zed. Use whenever the user asks to have another agent review code, ask Qoder/Claude/Codex/Pi/Antigravity for a second opinion, inspect in-flight worktrees/sessions, steer a running worker, or bridge sessions via links (e.g., "让 qoder 审一下当前代码", "用 claude/codex/agy 复核", "relay ask", "relay peek", "relay steer", "把 agy 会话发给 qoder", "relay send", "relay pull"). Always default to linkless one-command `relay ask` (works from any agent or shell); only fall back to `relay link`/`send`/`pull` when `ask` is unavailable (e.g., async push into an open Antigravity IDE chat window, pulling from GUI-only Zed, or external terminal forwarding without `-m`).
 ---
 
 # Relay: Cross-Agent Communication & Peer Review
 
 This skill orchestrates cross-agent peer review, live supervision, and session bridging using the `relay` CLI (`~/.local/bin/relay`).
 
-- **Default mode (`relay ask`)**: Linkless, one-command synchronous invocation of headless targets (`qoder`, `claude`, `codex`, `pi`). Works from **any** calling agent that can run bash (Antigravity, Claude Code, Codex, Zed, Pi, Mopheus tasks, or a human terminal) without needing a source session adapter or pre-created link.
-- **Optional bidirectional channel mode (`relay link` / `send` / `pull`)**: Retained for humans/scripts bridging two live chat sessions from an external terminal, or when you explicitly want Qoder's reply pushed asynchronously into an Antigravity chat window.
+- **Default mode (`relay ask`)**: Linkless, one-command synchronous invocation of headless targets (`qoder`, `claude`, `codex`, `pi`, `agy`). Works from **any** calling agent that can run bash (Antigravity, Claude Code, Codex, Zed, Pi, external/remote agents over SSH, or a human terminal) without needing a source session adapter or pre-created link.
+- **Fallback bidirectional channel mode (`relay link` / `send` / `pull`)**: Use **only** when `relay ask` cannot satisfy the workflow—specifically: asynchronously pushing a reply into an open **Antigravity IDE** chat window, extracting output from GUI-only **Zed**, or bridging two existing sessions from an external terminal without `-m`.
 
 ---
 
@@ -21,7 +21,7 @@ export PATH=$PATH:$HOME/.local/bin
 
 | Operation | Command |
 | :--- | :--- |
-| **Ask / Peer Review (Default)** | `relay ask <qoder\|claude\|codex\|pi>[:id] -w <worktree> [-t review\|followup] -m "<prompt>" [--timeout 15m] [--idle-timeout 5m] [--new] [--json]` |
+| **Ask / Peer Review (Default)** | `relay ask <qoder\|claude\|codex\|pi\|agy>[:id] -w <worktree> [-t review\|followup] -m "<prompt>" [--timeout 15m] [--idle-timeout 5m] [--new] [--json]` |
 | **Peek Live Progress** | `relay peek <worktree\|agent:id\|link> [--diff] [-f <file>] [--json]` |
 | **Steer (Hook Agents)** | `relay steer <worktree\|agent:id> -m "<correction>" [--blocking]` |
 | **Steer Queue & Hook** | `relay steer list [--all]` / `relay steer hook-install --agent all\|claude\|qoder\|pi [--status\|--uninstall]` / `relay steer drain --format hook-json --read-hook-stdin` |
@@ -33,16 +33,18 @@ export PATH=$PATH:$HOME/.local/bin
 
 ## 2. Default Peer-Review Workflow (`relay ask` — No Link Required)
 
-Whenever the user asks to **"让 qoder 审一下当前代码"** (or asks Claude Code / Codex / Pi to review or double-check work), use **`relay ask`** directly:
+Whenever the user asks to **"让 qoder 审一下当前代码"** (or asks Claude Code / Codex / Pi / Antigravity CLI to review, diagnose, or double-check work), **always prefer `relay ask` first**:
 
 ### Step 1: Dispatch Round 1 Review (1 Command)
 ```bash
 relay ask qoder -w <worktree_path> -t review -m "工单: <工单标题/ID>\nWorktree: <worktree_path>\n分支: <branch_name>\n【重点关注】<关注模块或改动说明>"
+# Or talk directly to Antigravity CLI (`agy`) in a dedicated session:
+relay ask agy --new -w <worktree_path> -m "<prompt>" --json
 ```
-- **Zero setup**: When given a bare agent name (`qoder`, `claude`, `codex`, `pi`), `relay ask` automatically reuses the most recently updated session in `<worktree_path>` — or creates a fresh headless session on the fly in the same single turn (pass `--new` to force a fresh session).
+- **Zero setup & live-TUI safety**: When given a bare agent name (`qoder`, `claude`, `codex`, `pi`, `agy`), `relay ask` automatically reuses the most recently updated idle session in `<worktree_path>` — skipping any `agy` session currently held open by an interactive TUI (`presence/<id>.lock`) — or creates a fresh headless session on the fly in the same single turn (pass `--new` to always start a dedicated session).
 - **Clean output & provenance**: The reviewer's full reply is printed directly to `stdout` (immediately readable by the calling agent), while `[relay ask] session=<agent>:<short_id> tx=<tx_id>` is printed to `stderr` and audited in `$RELAY_HOME/history.jsonl` (`link_name: "ask"`).
-- **Templates**: `-t review` drives `/verification-before-completion` (Phase A `ponytail-review` + Phase B architectural guardrails). Omit `-t` for freeform ad-hoc questions (`relay ask claude -w . -m "Check edge cases in pkg/steer"`).
-- **Target choice**: Works identically across headless receivers: `qoder`, `claude`, `codex`, `pi`.
+- **Templates**: `-t review` drives `/verification-before-completion` (Phase A `ponytail-review` + Phase B architectural guardrails). Omit `-t` for freeform ad-hoc questions (`relay ask claude -w . -m "Check edge cases in pkg/steer"`, `relay ask agy --new -w . -m "..."`).
+- **Target choice**: Works identically across all headless receivers: `qoder`, `claude`, `codex`, `pi`, `agy`.
 
 ### Step 2: Multi-Round Convergence Loop (If Changes Requested)
 If Round 1 returns `Verdict: CHANGES REQUESTED`:
@@ -100,11 +102,14 @@ For observing a worker agent while it is still executing (without waiting for it
 
 ---
 
-## 4. Optional Bidirectional Link Mode (External Terminal / Async AGY Push)
+## 4. Fallback Bidirectional Link Mode (Only When `relay ask` Cannot Be Used)
 
-Use `relay link` + `relay send` / `relay pull` only when you explicitly want:
-- A human or script in an **external terminal** to shuttle outputs between two live IDE/agent sessions without copy-pasting (e.g., forwarding Antigravity's latest assistant turn to Qoder without `-m`, or asynchronously pushing Qoder's review back into an Antigravity chat window); or
-- A named persistent bidirectional channel tracked under `relay log <link-name>`.
+For headless targets (`qoder`, `claude`, `codex`, `pi`, `agy` CLI), always prefer **`relay ask`** instead of `link` + `send` + `pull` (it avoids extra boilerplate and eliminates `send` -> `pull` transcript races).
+
+Use `relay link` + `relay send` / `relay pull` only when `relay ask` does not apply:
+- Pushing a message asynchronously into an open **Antigravity IDE** chat window (`relay send <link> --to agy`);
+- Extracting outputs from GUI-only **Zed Native Agent** (`relay pull` / `relay send` with Zed as source); or
+- Bridging two existing sessions from an **external terminal** without re-typing `-m` (auto-forwarding the source session's latest assistant turn).
 
 ```bash
 # 1. Discover sessions on both ends
@@ -127,12 +132,13 @@ relay pull review-<repo> --from qoder                # Synchronous stdout pull (
 - **ABSOLUTE RED LINE: Never Bypass Relay by Reading Private Session Files**:
   - **NEVER** use `tail ~/.qoder/projects/*.jsonl | jq`, `cat`, or direct SQLite queries to "peek" or "extract" counterpart outputs behind Relay's back.
   - All inspection and cross-agent exchange must flow through `relay ask` / `relay peek` / `relay send` / `relay pull`.
-- **Handling Busy State (`source agent '...' is currently busy generating output`)**:
-  - Multi-tool deep reviews typically take 30–120 seconds. Wait 5–10 seconds and re-run the Relay command rather than reading raw files.
-- **Exit code 127 (`qodercli` / `claude` / `codex` not found)**:
-  Ensure `PATH` includes `~/.local/bin` and `/opt/homebrew/bin` (or set `QODER_CLI_PATH` / `CLAUDE_CLI_PATH` / `CODEX_CLI_PATH` / `PI_CLI_PATH`).
+- **Handling Busy / Active-TUI State**:
+  - Multi-tool deep reviews typically take 30–120 seconds (`source agent '...' is currently busy generating output`). Wait 5–10 seconds and re-run the Relay command rather than reading raw files.
+  - If targeting an `agy` session fails with `currently open in an active agy TUI`, do **not** bypass the lock—start a dedicated session with `relay ask agy --new -w <workspace>` and continue subsequent rounds against the returned `session_id`.
+- **Exit code 127 (`qodercli` / `claude` / `codex` / `agy` not found)**:
+  Ensure `PATH` includes `~/.local/bin` and `/opt/homebrew/bin` (or set `QODER_CLI_PATH` / `CLAUDE_CLI_PATH` / `CODEX_CLI_PATH` / `PI_CLI_PATH` / `AGY_CLI_PATH`).
 - **Exit code 1 (`Not logged in · Please run /login`)**:
-  Run `qodercli login` (or `claude login` / `codex login`) once to authorize the headless worker.
+  Run `qodercli login` (or `claude login` / `codex login` / `agy`) once to authorize the headless worker. (For `agy` over SSH, Relay automatically strips `SSH_CONNECTION`/`SSH_CLIENT`/`SSH_TTY` when spawning headless `agy -p`.)
 - **`signal: killed` / Execution Timed Out (Wall-Clock + Idle Activity Watchdog)**:
   Both `relay ask` and `relay send` enforce two complementary limits:
   - **Wall-clock cap** (`--timeout` / `RELAY_DELIVERY_TIMEOUT`, default `600s` / `10m`): hard upper bound on total turn duration.
@@ -151,4 +157,4 @@ relay pull review-<repo> --from qoder                # Synchronous stdout pull (
   relay send <link> --to qoder --timeout 30m -t review -m "<prompt>"
   ```
 - **Permission Prompt Blocking**:
-  Relay automatically passes non-interactive bypass flags (`--dangerously-skip-permissions` for Qoder/Claude, `--dangerously-bypass-approvals-and-sandbox` for Codex) so automated review tools (`git`, `go test`, `grep`) run without stalling.
+  Relay automatically passes non-interactive bypass flags (`--dangerously-skip-permissions` for Qoder/Claude/Antigravity CLI, `--dangerously-bypass-approvals-and-sandbox` for Codex) so automated review tools (`git`, `go test`, `grep`) run without stalling.

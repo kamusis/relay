@@ -548,3 +548,91 @@ func TestActivitySignatureDetectsTranscriptGrowth(t *testing.T) {
 		t.Fatalf("expected ActivitySignature to change after transcript growth")
 	}
 }
+
+func TestActiveTUIPresenceLockGuard(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("flock presence lock probe runs on unix")
+	}
+
+	tmp := t.TempDir()
+	cliDir := filepath.Join(tmp, "antigravity-cli")
+	sid := "busy-tui-950e05e3"
+	seedAntigravityRoot(t, cliDir, []struct {
+		id, title, ws, mod string
+		idle, killed       int
+		reply              string
+	}{
+		{id: sid, title: "Open TUI Session", ws: tmp, mod: "2026-12-12 11:00:00", reply: "tui reply"},
+	})
+
+	fakeAgy := filepath.Join(tmp, "fake-agy")
+	script := `#!/bin/sh
+printf '%s\n' '{"conversation_id":"busy-tui-950e05e3","status":"SUCCESS","response":"resumed ok\n"}'
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake agy: %v", err)
+	}
+
+	lockPath := presenceLockPathIn(cliDir, sid)
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		t.Fatalf("mkdir presence: %v", err)
+	}
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer lockFile.Close()
+
+	if err := lockPresenceFile(lockFile); err != nil {
+		t.Fatalf("lock presence file: %v", err)
+	}
+
+	ad := New(Config{BaseDir: cliDir, CLIPath: fakeAgy})
+	if !ad.IsSessionActiveElsewhere(sid) {
+		t.Fatalf("expected IsSessionActiveElsewhere(%q) == true while flock held", sid)
+	}
+
+	// Explicit Ask targeting the locked TUI session must fail fast
+	_, err = ad.Ask(context.Background(), adapter.AskRequest{
+		SessionID: sid,
+		Workspace: tmp,
+		Prompt:    "hello",
+	})
+	if err == nil || !strings.Contains(err.Error(), "currently open in an active agy TUI") {
+		t.Fatalf("expected active TUI lock error from Ask, got: %v", err)
+	}
+
+	// Deliver targeting the locked CLI session must also fail fast
+	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "")
+	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "")
+	err = ad.Deliver(context.Background(), adapter.Transmission{
+		LinkName:    "test",
+		FromAgent:   adapter.AgentClaude,
+		FromSession: "c1",
+		ToAgent:     adapter.AgentAntigravity,
+		ToSession:   sid,
+		Body:        "hello",
+	})
+	if err == nil || !strings.Contains(err.Error(), "currently open in an active agy TUI") {
+		t.Fatalf("expected active TUI lock error from Deliver, got: %v", err)
+	}
+
+	// Once the TUI releases the presence lock, both IsSessionActiveElsewhere and Ask succeed
+	if err := unlockPresenceFile(lockFile); err != nil {
+		t.Fatalf("unlock presence file: %v", err)
+	}
+	if ad.IsSessionActiveElsewhere(sid) {
+		t.Fatalf("expected IsSessionActiveElsewhere(%q) == false after unlock", sid)
+	}
+	resp, err := ad.Ask(context.Background(), adapter.AskRequest{
+		SessionID: sid,
+		Workspace: tmp,
+		Prompt:    "hello after close",
+	})
+	if err != nil {
+		t.Fatalf("expected Ask to succeed after unlock, got: %v", err)
+	}
+	if resp.Output != "resumed ok" {
+		t.Fatalf("unexpected Ask output after unlock: %+v", resp)
+	}
+}
